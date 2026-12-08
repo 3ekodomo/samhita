@@ -39,11 +39,13 @@ export function ReaderShell({ children }: ReaderShellProps) {
     return stored === 'dark' || stored === 'amoled' ? stored : 'light';
   });
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
   const {
     settings,
     bookmarks,
     highlights,
     chapterBookmarks,
+    notes,
     lastRead,
     updateSettings,
     resetSettings,
@@ -54,7 +56,28 @@ export function ReaderShell({ children }: ReaderShellProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const { toast } = useToast();
 
-  const savedCount = chapterBookmarks.length + bookmarks.length + highlights.length;
+  useEffect(() => {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    const loadVoices = () => {
+      const list = window.speechSynthesis.getVoices();
+      if (list.length) {
+        const sorted = [...list].sort((a, b) => {
+          const aPri = /^(hi|sa)/i.test(a.lang) ? 0 : /in$/i.test(a.lang) ? 1 : 2;
+          const bPri = /^(hi|sa)/i.test(b.lang) ? 0 : /in$/i.test(b.lang) ? 1 : 2;
+          if (aPri !== bPri) return aPri - bPri;
+          return a.name.localeCompare(b.name);
+        });
+        setVoices(sorted);
+      }
+    };
+    loadVoices();
+    window.speechSynthesis.addEventListener?.('voiceschanged', loadVoices);
+    return () => {
+      window.speechSynthesis.removeEventListener?.('voiceschanged', loadVoices);
+    };
+  }, []);
+
+  const savedCount = chapterBookmarks.length + bookmarks.length + highlights.length + notes.length;
   const lastReadChapter = lastRead
     ? staticLibrary.chapters.find((c) => c.id === lastRead.chapterId)
     : undefined;
@@ -68,12 +91,12 @@ export function ReaderShell({ children }: ReaderShellProps) {
     linkElement.setAttribute('download', 'ayurveda-reader-data.json');
     linkElement.click();
     URL.revokeObjectURL(url);
-    toast({ title: 'Export successful', description: 'Your bookmarks and settings have been saved.' });
+    toast({ title: 'Export successful', description: 'Your bookmarks, notes, and settings have been saved.' });
   };
 
   const handleImport = () => {
     if (importData(importText)) {
-      toast({ title: 'Import successful', description: 'Your settings and bookmarks have been updated.' });
+      toast({ title: 'Import successful', description: 'Your settings, notes, and bookmarks have been updated.' });
       setImportText('');
     } else {
       toast({ title: 'Import failed', description: 'Invalid JSON data.', variant: 'destructive' });
@@ -156,7 +179,7 @@ export function ReaderShell({ children }: ReaderShellProps) {
             data-testid="link-bookmarks"
           >
             <Bookmark size={17} strokeWidth={1.7} />
-            <span>Bookmarks</span>
+            <span>Saved & Notes</span>
             {savedCount > 0 && (
               <span className="ml-auto rounded-full bg-sidebar-primary/15 px-2 py-0.5 font-mono-custom text-[10px] text-sidebar-primary">
                 {savedCount}
@@ -235,10 +258,10 @@ export function ReaderShell({ children }: ReaderShellProps) {
                   <Settings2 size={16} />
                 </button>
               </PopoverTrigger>
-              <PopoverContent className="w-80 p-4" align="end">
-                <div className="space-y-5">
+              <PopoverContent className="max-h-[82dvh] w-80 overflow-y-auto p-4" align="end">
+                <div className="space-y-4">
                   <div className="flex items-center justify-between">
-                    <span className="font-mono-custom text-[10px] uppercase tracking-[0.18em] text-muted-foreground">Reading settings</span>
+                    <span className="font-mono-custom text-[10px] uppercase tracking-[0.18em] text-muted-foreground">Reading & Recitation</span>
                     <button
                       type="button"
                       onClick={resetSettings}
@@ -249,7 +272,7 @@ export function ReaderShell({ children }: ReaderShellProps) {
                     </button>
                   </div>
                   <div>
-                    <div className="mb-2.5 flex items-center justify-between">
+                    <div className="mb-2 flex items-center justify-between">
                       <h4 className="text-sm font-medium">Text Size</h4>
                       <span className="font-mono-custom text-xs text-muted-foreground">{settings.textSize.toFixed(1)}×</span>
                     </div>
@@ -262,7 +285,7 @@ export function ReaderShell({ children }: ReaderShellProps) {
                     />
                   </div>
                   <div>
-                    <div className="mb-2.5 flex items-center justify-between">
+                    <div className="mb-2 flex items-center justify-between">
                       <h4 className="text-sm font-medium">Line Spacing</h4>
                       <span className="font-mono-custom text-xs text-muted-foreground">{settings.spacing.toFixed(2)}</span>
                     </div>
@@ -274,6 +297,45 @@ export function ReaderShell({ children }: ReaderShellProps) {
                       onValueChange={(val) => updateSettings({ spacing: val[0] })}
                     />
                   </div>
+                  <div>
+                    <div className="mb-2 flex items-center justify-between">
+                      <h4 className="text-sm font-medium">Recitation Speed (TTS)</h4>
+                      <span className="font-mono-custom text-xs text-muted-foreground">{settings.ttsRate.toFixed(2)}×</span>
+                    </div>
+                    <Slider
+                      min={0.6}
+                      max={1.6}
+                      step={0.05}
+                      value={[settings.ttsRate]}
+                      onValueChange={(val) => updateSettings({ ttsRate: val[0] })}
+                    />
+                  </div>
+                  {voices.length > 0 && (
+                    <div>
+                      <label className="block text-sm font-medium">
+                        Recitation Voice
+                        <select
+                          value={settings.ttsVoiceURI ?? ''}
+                          onChange={(e) => updateSettings({ ttsVoiceURI: e.target.value || undefined })}
+                          className="mt-1.5 h-9 w-full rounded-md border border-border bg-background px-2.5 text-xs text-foreground outline-none focus:border-accent"
+                        >
+                          <option value="">Auto (Hindi / Sanskrit default)</option>
+                          {voices.map((v) => (
+                            <option key={v.voiceURI} value={v.voiceURI}>
+                              {v.name} ({v.lang})
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    </div>
+                  )}
+                  <div className="flex items-center justify-between">
+                    <h4 className="text-sm font-medium">Follow Spoken Shloka</h4>
+                    <Switch
+                      checked={settings.ttsAutoScroll}
+                      onCheckedChange={(checked) => updateSettings({ ttsAutoScroll: checked })}
+                    />
+                  </div>
                   <div className="flex items-center justify-between">
                     <h4 className="text-sm font-medium">Hide Shloka Controls</h4>
                     <Switch
@@ -281,8 +343,8 @@ export function ReaderShell({ children }: ReaderShellProps) {
                       onCheckedChange={(checked) => updateSettings({ hideShlokaControls: checked })}
                     />
                   </div>
-                  <div className="border-t border-border pt-4">
-                    <h4 className="mb-3 text-sm font-medium">Backup & Restore</h4>
+                  <div className="border-t border-border pt-3">
+                    <h4 className="mb-2.5 text-sm font-medium">Backup & Restore</h4>
                     <div className="flex gap-2">
                       <Button variant="outline" size="sm" onClick={handleExport} className="flex-1">
                         <Download size={14} className="mr-1.5" />
@@ -305,10 +367,10 @@ export function ReaderShell({ children }: ReaderShellProps) {
                         onChange={handleFileImport}
                       />
                     </div>
-                    <div className="mt-3 space-y-2">
+                    <div className="mt-2.5 space-y-2">
                       <Textarea
                         placeholder="Or paste exported JSON here..."
-                        className="h-16 text-xs"
+                        className="h-14 text-xs"
                         value={importText}
                         onChange={(e) => setImportText(e.target.value)}
                       />

@@ -4,6 +4,9 @@ export type ReaderSettings = {
   textSize: number;
   spacing: number;
   hideShlokaControls: boolean;
+  ttsRate: number;
+  ttsVoiceURI?: string;
+  ttsAutoScroll: boolean;
 };
 
 export type Bookmark = {
@@ -16,6 +19,13 @@ export type Highlight = {
   blockIndex: number;
 };
 
+export type ShlokaNote = {
+  chapterId: string;
+  blockIndex: number;
+  text: string;
+  updatedAt: string;
+};
+
 export type LastRead = {
   chapterId: string;
   updatedAt: string;
@@ -26,6 +36,7 @@ export type ReaderData = {
   bookmarks: Bookmark[];
   highlights: Highlight[];
   chapterBookmarks: string[];
+  notes: ShlokaNote[];
   lastRead?: LastRead;
 };
 
@@ -33,6 +44,8 @@ export const DEFAULT_READER_SETTINGS: ReaderSettings = {
   textSize: 1,
   spacing: 1.85,
   hideShlokaControls: false,
+  ttsRate: 1,
+  ttsAutoScroll: true,
 };
 
 const STORAGE_KEY = 'ayurveda-reader-data';
@@ -48,6 +61,7 @@ function readStoredData(): ReaderData {
         bookmarks: Array.isArray(parsed.bookmarks) ? parsed.bookmarks : [],
         highlights: Array.isArray(parsed.highlights) ? parsed.highlights : [],
         chapterBookmarks: Array.isArray(parsed.chapterBookmarks) ? parsed.chapterBookmarks : [],
+        notes: Array.isArray(parsed.notes) ? parsed.notes : [],
         lastRead: parsed.lastRead?.chapterId ? parsed.lastRead : undefined,
       };
     }
@@ -59,6 +73,7 @@ function readStoredData(): ReaderData {
     bookmarks: [],
     highlights: [],
     chapterBookmarks: [],
+    notes: [],
   };
 }
 
@@ -196,6 +211,44 @@ export function useReaderSettings() {
     [data.highlights],
   );
 
+  const upsertNote = useCallback(
+    (chapterId: string, blockIndex: number, text: string) => {
+      const trimmed = text.trim();
+      commit((prev) => {
+        const remaining = prev.notes.filter(
+          (n) => !(n.chapterId === chapterId && n.blockIndex === blockIndex),
+        );
+        if (!trimmed) {
+          return { ...prev, notes: remaining };
+        }
+        return {
+          ...prev,
+          notes: [
+            ...remaining,
+            { chapterId, blockIndex, text: trimmed, updatedAt: new Date().toISOString() },
+          ],
+        };
+      });
+    },
+    [commit],
+  );
+
+  const deleteNote = useCallback(
+    (chapterId: string, blockIndex: number) => {
+      commit((prev) => ({
+        ...prev,
+        notes: prev.notes.filter((n) => !(n.chapterId === chapterId && n.blockIndex === blockIndex)),
+      }));
+    },
+    [commit],
+  );
+
+  const getNote = useCallback(
+    (chapterId: string, blockIndex: number) =>
+      data.notes.find((n) => n.chapterId === chapterId && n.blockIndex === blockIndex)?.text ?? '',
+    [data.notes],
+  );
+
   const exportData = useCallback(() => JSON.stringify(data, null, 2), [data]);
 
   const importData = useCallback(
@@ -208,6 +261,7 @@ export function useReaderSettings() {
             bookmarks: parsed.bookmarks,
             highlights: parsed.highlights,
             chapterBookmarks: Array.isArray(parsed.chapterBookmarks) ? parsed.chapterBookmarks : [],
+            notes: Array.isArray(parsed.notes) ? parsed.notes : [],
             lastRead: parsed.lastRead?.chapterId ? parsed.lastRead : undefined,
           };
           setData(sanitized);
@@ -227,6 +281,7 @@ export function useReaderSettings() {
     bookmarks: data.bookmarks,
     highlights: data.highlights,
     chapterBookmarks: data.chapterBookmarks,
+    notes: data.notes,
     lastRead: data.lastRead,
     updateSettings,
     resetSettings,
@@ -237,6 +292,9 @@ export function useReaderSettings() {
     isChapterBookmarked,
     toggleHighlight,
     isHighlighted,
+    upsertNote,
+    deleteNote,
+    getNote,
     exportData,
     importData,
   };
