@@ -1,5 +1,19 @@
-import { useEffect, useState, type ReactNode } from 'react';
-import { BookOpen, Library, Bookmark, Moon, Sun, Circle, PanelLeftClose, PanelLeftOpen, Activity, Settings2, Download, Upload } from 'lucide-react';
+import { useEffect, useRef, useState, type ChangeEvent, type ReactNode } from 'react';
+import {
+  Activity,
+  BookOpen,
+  Bookmark,
+  Circle,
+  Download,
+  Library,
+  Moon,
+  PanelLeftClose,
+  PanelLeftOpen,
+  RotateCcw,
+  Settings2,
+  Sun,
+  Upload,
+} from 'lucide-react';
 import { Link, useLocation } from 'wouter';
 import { staticLibrary } from '@/lib/static-library';
 import { useReaderSettings } from '@/hooks/use-reader-settings';
@@ -25,19 +39,36 @@ export function ReaderShell({ children }: ReaderShellProps) {
     return stored === 'dark' || stored === 'amoled' ? stored : 'light';
   });
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  const { settings, updateSettings, exportData, importData } = useReaderSettings();
+  const {
+    settings,
+    bookmarks,
+    highlights,
+    chapterBookmarks,
+    lastRead,
+    updateSettings,
+    resetSettings,
+    exportData,
+    importData,
+  } = useReaderSettings();
   const [importText, setImportText] = useState('');
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const { toast } = useToast();
+
+  const savedCount = chapterBookmarks.length + bookmarks.length + highlights.length;
+  const lastReadChapter = lastRead
+    ? staticLibrary.chapters.find((c) => c.id === lastRead.chapterId)
+    : undefined;
 
   const handleExport = () => {
     const dataStr = exportData();
-    const dataUri = 'data:application/json;charset=utf-8,'+ encodeURIComponent(dataStr);
-    const exportFileDefaultName = 'ayurveda-reader-data.json';
+    const blob = new Blob([dataStr], { type: 'application/json;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
     const linkElement = document.createElement('a');
-    linkElement.setAttribute('href', dataUri);
-    linkElement.setAttribute('download', exportFileDefaultName);
+    linkElement.setAttribute('href', url);
+    linkElement.setAttribute('download', 'ayurveda-reader-data.json');
     linkElement.click();
-    toast({ title: 'Export successful', description: 'Your data has been saved to a file.' });
+    URL.revokeObjectURL(url);
+    toast({ title: 'Export successful', description: 'Your bookmarks and settings have been saved.' });
   };
 
   const handleImport = () => {
@@ -47,6 +78,22 @@ export function ReaderShell({ children }: ReaderShellProps) {
     } else {
       toast({ title: 'Import failed', description: 'Invalid JSON data.', variant: 'destructive' });
     }
+  };
+
+  const handleFileImport = (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const content = typeof reader.result === 'string' ? reader.result : '';
+      if (importData(content)) {
+        toast({ title: 'Import successful', description: `Loaded data from ${file.name}.` });
+      } else {
+        toast({ title: 'Import failed', description: 'Selected file does not contain valid reader data.', variant: 'destructive' });
+      }
+      event.target.value = '';
+    };
+    reader.readAsText(file);
   };
 
   useEffect(() => {
@@ -110,7 +157,11 @@ export function ReaderShell({ children }: ReaderShellProps) {
           >
             <Bookmark size={17} strokeWidth={1.7} />
             <span>Bookmarks</span>
-            {isBookmarks && <span className="ml-auto h-1.5 w-1.5 rounded-full bg-sidebar-primary" />}
+            {savedCount > 0 && (
+              <span className="ml-auto rounded-full bg-sidebar-primary/15 px-2 py-0.5 font-mono-custom text-[10px] text-sidebar-primary">
+                {savedCount}
+              </span>
+            )}
           </Link>
           {isChapter && (
             <div className="mt-2 flex items-center gap-3 rounded-md bg-sidebar-accent px-3 py-3 text-sm text-sidebar-primary" data-testid="status-current-reading">
@@ -119,20 +170,32 @@ export function ReaderShell({ children }: ReaderShellProps) {
               <span className="ml-auto h-1.5 w-1.5 rounded-full bg-sidebar-primary" />
             </div>
           )}
+          {!isChapter && lastReadChapter && (
+            <Link
+              href={`/chapter/${lastReadChapter.id}`}
+              onClick={() => setSidebarOpen(false)}
+              className="mt-2 flex flex-col gap-1 rounded-md border border-sidebar-border/80 bg-sidebar-accent/40 px-3 py-2.5 text-left transition-colors hover:bg-sidebar-accent"
+            >
+              <span className="font-mono-custom text-[9px] uppercase tracking-[0.2em] text-sidebar-primary">Resume reading</span>
+              <span className="truncate font-devanagari text-xs text-sidebar-foreground/90">{lastReadChapter.title}</span>
+            </Link>
+          )}
         </nav>
 
         <div className="mt-auto px-7 pb-7">
           <div className="mb-6 rounded-md border border-sidebar-border bg-sidebar-accent/45 p-4">
             <div className="flex items-center gap-2">
               <Activity size={13} className={archiveReady ? 'text-sidebar-primary' : 'text-destructive'} />
-               <span className="font-mono-custom text-[10px] uppercase tracking-[0.2em] text-sidebar-foreground/50">Index status</span>
+              <span className="font-mono-custom text-[10px] uppercase tracking-[0.2em] text-sidebar-foreground/50">Archive index</span>
             </div>
-            <p className="mt-2 text-xs leading-relaxed text-sidebar-foreground/70">
-              {archiveReady ? 'The static archive is ready.' : 'The local index is unavailable.'}
+            <p className="mt-2 text-xs leading-relaxed text-sidebar-foreground/75">
+              {archiveReady
+                ? `${staticLibrary.availableSources} Samhitas · ${staticLibrary.totalChapters} chapters`
+                : 'The local index is unavailable.'}
             </p>
           </div>
           <p className="font-display text-[15px] italic leading-snug text-sidebar-foreground/65">“Knowledge is the healing.”</p>
-           <p className="mt-2 font-mono-custom text-[10px] uppercase tracking-[0.18em] text-sidebar-foreground/35">A personal index for study</p>
+          <p className="mt-2 font-mono-custom text-[10px] uppercase tracking-[0.18em] text-sidebar-foreground/35">A personal index for study</p>
         </div>
       </aside>
 
@@ -147,7 +210,7 @@ export function ReaderShell({ children }: ReaderShellProps) {
       )}
 
       <div className="min-h-[100dvh] md:pl-[278px]">
-        <header className="sticky top-0 z-20 flex h-[72px] items-center justify-between border-b border-border/75 bg-background/90 px-5 backdrop-blur-md md:px-10">
+        <header className="sticky top-0 z-20 flex h-[68px] items-center justify-between border-b border-border/75 bg-background/90 px-5 backdrop-blur-md md:px-10">
           <button
             type="button"
             onClick={() => setSidebarOpen(true)}
@@ -157,7 +220,7 @@ export function ReaderShell({ children }: ReaderShellProps) {
           >
             <PanelLeftOpen size={19} />
           </button>
-           <div className="hidden font-mono-custom text-[11px] uppercase tracking-[0.23em] text-muted-foreground md:block">
+          <div className="hidden font-mono-custom text-[11px] uppercase tracking-[0.23em] text-muted-foreground md:block">
             Classical texts · careful reading
           </div>
           <div className="ml-auto flex items-center gap-3">
@@ -166,75 +229,108 @@ export function ReaderShell({ children }: ReaderShellProps) {
                 <button
                   type="button"
                   className="grid h-9 w-9 place-items-center rounded-full border border-border text-muted-foreground transition-all duration-300 hover:border-accent hover:text-accent"
-                  aria-label="Settings"
-                  title="Settings"
+                  aria-label="Reader settings"
+                  title="Reader settings"
                 >
                   <Settings2 size={16} />
                 </button>
               </PopoverTrigger>
               <PopoverContent className="w-80 p-4" align="end">
-                <div className="space-y-6">
+                <div className="space-y-5">
+                  <div className="flex items-center justify-between">
+                    <span className="font-mono-custom text-[10px] uppercase tracking-[0.18em] text-muted-foreground">Reading settings</span>
+                    <button
+                      type="button"
+                      onClick={resetSettings}
+                      className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-accent"
+                      title="Reset to defaults"
+                    >
+                      <RotateCcw size={12} /> Reset
+                    </button>
+                  </div>
                   <div>
-                    <h4 className="font-medium text-sm mb-3">Text Size</h4>
+                    <div className="mb-2.5 flex items-center justify-between">
+                      <h4 className="text-sm font-medium">Text Size</h4>
+                      <span className="font-mono-custom text-xs text-muted-foreground">{settings.textSize.toFixed(1)}×</span>
+                    </div>
                     <Slider
                       min={0.8}
-                      max={2.5}
+                      max={2.2}
                       step={0.1}
                       value={[settings.textSize]}
                       onValueChange={(val) => updateSettings({ textSize: val[0] })}
                     />
                   </div>
                   <div>
-                    <h4 className="font-medium text-sm mb-3">Spacing</h4>
+                    <div className="mb-2.5 flex items-center justify-between">
+                      <h4 className="text-sm font-medium">Line Spacing</h4>
+                      <span className="font-mono-custom text-xs text-muted-foreground">{settings.spacing.toFixed(2)}</span>
+                    </div>
                     <Slider
-                      min={1.2}
-                      max={3.0}
-                      step={0.1}
+                      min={1.3}
+                      max={2.8}
+                      step={0.05}
                       value={[settings.spacing]}
                       onValueChange={(val) => updateSettings({ spacing: val[0] })}
                     />
                   </div>
                   <div className="flex items-center justify-between">
-                    <h4 className="font-medium text-sm">Hide Shloka Controls</h4>
+                    <h4 className="text-sm font-medium">Hide Shloka Controls</h4>
                     <Switch
                       checked={settings.hideShlokaControls}
                       onCheckedChange={(checked) => updateSettings({ hideShlokaControls: checked })}
                     />
                   </div>
                   <div className="border-t border-border pt-4">
-                    <h4 className="font-medium text-sm mb-3">Data</h4>
-                    <div className="flex gap-2 mb-2">
-                      <Button variant="outline" size="sm" onClick={handleExport} className="w-full">
-                        <Download size={14} className="mr-2" />
+                    <h4 className="mb-3 text-sm font-medium">Backup & Restore</h4>
+                    <div className="flex gap-2">
+                      <Button variant="outline" size="sm" onClick={handleExport} className="flex-1">
+                        <Download size={14} className="mr-1.5" />
                         Export
                       </Button>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => fileInputRef.current?.click()}
+                        className="flex-1"
+                      >
+                        <Upload size={14} className="mr-1.5" />
+                        Load File
+                      </Button>
+                      <input
+                        ref={fileInputRef}
+                        type="file"
+                        accept="application/json,.json"
+                        className="hidden"
+                        onChange={handleFileImport}
+                      />
                     </div>
-                    <div className="space-y-2 mt-4">
+                    <div className="mt-3 space-y-2">
                       <Textarea
-                        placeholder="Paste JSON to import..."
-                        className="h-20 text-xs"
+                        placeholder="Or paste exported JSON here..."
+                        className="h-16 text-xs"
                         value={importText}
                         onChange={(e) => setImportText(e.target.value)}
                       />
                       <Button variant="outline" size="sm" onClick={handleImport} className="w-full" disabled={!importText.trim()}>
                         <Upload size={14} className="mr-2" />
-                        Import
+                        Import Pasted JSON
                       </Button>
                     </div>
                   </div>
                 </div>
               </PopoverContent>
             </Popover>
-             <span className="hidden text-xs text-muted-foreground sm:inline" data-testid="text-theme-label">{themeLabel}</span>
+            <span className="hidden text-xs text-muted-foreground sm:inline" data-testid="text-theme-label">{themeLabel}</span>
             <button
               type="button"
-               onClick={() => setTheme(nextTheme)}
+              onClick={() => setTheme(nextTheme)}
               className="grid h-9 w-9 place-items-center rounded-full border border-border text-muted-foreground transition-all duration-300 hover:border-accent hover:text-accent"
-               aria-label={`Current theme: ${themeLabel}. Switch to ${nextThemeLabel}`}
-               title={`Switch to ${nextThemeLabel}`}
+              aria-label={`Current theme: ${themeLabel}. Switch to ${nextThemeLabel}`}
+              title={`Switch to ${nextThemeLabel}`}
               data-testid="button-toggle-theme"
             >
-               {theme === 'light' ? <Moon size={16} /> : theme === 'dark' ? <Sun size={16} /> : <Circle size={15} />}
+              {theme === 'light' ? <Moon size={16} /> : theme === 'dark' ? <Sun size={16} /> : <Circle size={15} />}
             </button>
           </div>
         </header>

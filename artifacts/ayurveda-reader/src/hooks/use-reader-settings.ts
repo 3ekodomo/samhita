@@ -1,8 +1,8 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 
 export type ReaderSettings = {
-  textSize: number; // e.g. 1 (default), 1.2, 1.5
-  spacing: number;  // e.g. 1.9 (default), 2.5
+  textSize: number;
+  spacing: number;
   hideShlokaControls: boolean;
 };
 
@@ -16,142 +16,221 @@ export type Highlight = {
   blockIndex: number;
 };
 
+export type LastRead = {
+  chapterId: string;
+  updatedAt: string;
+};
+
 export type ReaderData = {
   settings: ReaderSettings;
   bookmarks: Bookmark[];
   highlights: Highlight[];
   chapterBookmarks: string[];
+  lastRead?: LastRead;
 };
 
-const DEFAULT_SETTINGS: ReaderSettings = {
+export const DEFAULT_READER_SETTINGS: ReaderSettings = {
   textSize: 1,
-  spacing: 1.9,
+  spacing: 1.85,
   hideShlokaControls: false,
 };
 
 const STORAGE_KEY = 'ayurveda-reader-data';
+const SYNC_EVENT = 'ayurveda-reader-data-sync';
+
+function readStoredData(): ReaderData {
+  try {
+    const stored = localStorage.getItem(STORAGE_KEY);
+    if (stored) {
+      const parsed = JSON.parse(stored);
+      return {
+        settings: { ...DEFAULT_READER_SETTINGS, ...parsed.settings },
+        bookmarks: Array.isArray(parsed.bookmarks) ? parsed.bookmarks : [],
+        highlights: Array.isArray(parsed.highlights) ? parsed.highlights : [],
+        chapterBookmarks: Array.isArray(parsed.chapterBookmarks) ? parsed.chapterBookmarks : [],
+        lastRead: parsed.lastRead?.chapterId ? parsed.lastRead : undefined,
+      };
+    }
+  } catch (e) {
+    console.error('Failed to parse reader data from local storage', e);
+  }
+  return {
+    settings: DEFAULT_READER_SETTINGS,
+    bookmarks: [],
+    highlights: [],
+    chapterBookmarks: [],
+  };
+}
+
+function persistAndSync(next: ReaderData) {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+    window.dispatchEvent(new CustomEvent(SYNC_EVENT, { detail: next }));
+  } catch (e) {
+    console.error('Failed to persist reader data', e);
+  }
+}
 
 export function useReaderSettings() {
-  const [data, setData] = useState<ReaderData>(() => {
-    try {
-      const stored = localStorage.getItem(STORAGE_KEY);
-      if (stored) {
-        const parsed = JSON.parse(stored);
-        return {
-          settings: { ...DEFAULT_SETTINGS, ...parsed.settings },
-          bookmarks: parsed.bookmarks || [],
-          highlights: parsed.highlights || [],
-          chapterBookmarks: parsed.chapterBookmarks || [],
-        };
-      }
-    } catch (e) {
-      console.error('Failed to parse reader data from local storage', e);
-    }
-    return {
-      settings: DEFAULT_SETTINGS,
-      bookmarks: [],
-      highlights: [],
-      chapterBookmarks: [],
-    };
-  });
+  const [data, setData] = useState<ReaderData>(readStoredData);
 
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
-  }, [data]);
+    const onSync = (event: Event) => {
+      const custom = event as CustomEvent<ReaderData>;
+      if (custom.detail) {
+        setData(custom.detail);
+      }
+    };
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === STORAGE_KEY) {
+        setData(readStoredData());
+      }
+    };
+    window.addEventListener(SYNC_EVENT, onSync);
+    window.addEventListener('storage', onStorage);
+    return () => {
+      window.removeEventListener(SYNC_EVENT, onSync);
+      window.removeEventListener('storage', onStorage);
+    };
+  }, []);
 
-  const updateSettings = (settings: Partial<ReaderSettings>) => {
-    setData((prev) => ({
+  const commit = useCallback((updater: (prev: ReaderData) => ReaderData) => {
+    setData((prev) => {
+      const next = updater(prev);
+      persistAndSync(next);
+      return next;
+    });
+  }, []);
+
+  const updateSettings = useCallback(
+    (settings: Partial<ReaderSettings>) => {
+      commit((prev) => ({
+        ...prev,
+        settings: { ...prev.settings, ...settings },
+      }));
+    },
+    [commit],
+  );
+
+  const resetSettings = useCallback(() => {
+    commit((prev) => ({
       ...prev,
-      settings: { ...prev.settings, ...settings },
+      settings: DEFAULT_READER_SETTINGS,
     }));
-  };
+  }, [commit]);
 
-  const toggleBookmark = (chapterId: string, blockIndex: number) => {
-    setData((prev) => {
-      const exists = prev.bookmarks.some((b) => b.chapterId === chapterId && b.blockIndex === blockIndex);
-      if (exists) {
+  const setLastRead = useCallback(
+    (chapterId: string) => {
+      commit((prev) => {
+        if (prev.lastRead?.chapterId === chapterId) {
+          return prev;
+        }
         return {
           ...prev,
-          bookmarks: prev.bookmarks.filter((b) => !(b.chapterId === chapterId && b.blockIndex === blockIndex)),
+          lastRead: { chapterId, updatedAt: new Date().toISOString() },
         };
-      } else {
+      });
+    },
+    [commit],
+  );
+
+  const toggleBookmark = useCallback(
+    (chapterId: string, blockIndex: number) => {
+      commit((prev) => {
+        const exists = prev.bookmarks.some((b) => b.chapterId === chapterId && b.blockIndex === blockIndex);
         return {
           ...prev,
-          bookmarks: [...prev.bookmarks, { chapterId, blockIndex }],
+          bookmarks: exists
+            ? prev.bookmarks.filter((b) => !(b.chapterId === chapterId && b.blockIndex === blockIndex))
+            : [...prev.bookmarks, { chapterId, blockIndex }],
         };
+      });
+    },
+    [commit],
+  );
+
+  const isBookmarked = useCallback(
+    (chapterId: string, blockIndex: number) =>
+      data.bookmarks.some((b) => b.chapterId === chapterId && b.blockIndex === blockIndex),
+    [data.bookmarks],
+  );
+
+  const toggleChapterBookmark = useCallback(
+    (chapterId: string) => {
+      commit((prev) => {
+        const exists = prev.chapterBookmarks.includes(chapterId);
+        return {
+          ...prev,
+          chapterBookmarks: exists
+            ? prev.chapterBookmarks.filter((id) => id !== chapterId)
+            : [...prev.chapterBookmarks, chapterId],
+        };
+      });
+    },
+    [commit],
+  );
+
+  const isChapterBookmarked = useCallback(
+    (chapterId: string) => data.chapterBookmarks.includes(chapterId),
+    [data.chapterBookmarks],
+  );
+
+  const toggleHighlight = useCallback(
+    (chapterId: string, blockIndex: number) => {
+      commit((prev) => {
+        const exists = prev.highlights.some((h) => h.chapterId === chapterId && h.blockIndex === blockIndex);
+        return {
+          ...prev,
+          highlights: exists
+            ? prev.highlights.filter((h) => !(h.chapterId === chapterId && h.blockIndex === blockIndex))
+            : [...prev.highlights, { chapterId, blockIndex }],
+        };
+      });
+    },
+    [commit],
+  );
+
+  const isHighlighted = useCallback(
+    (chapterId: string, blockIndex: number) =>
+      data.highlights.some((h) => h.chapterId === chapterId && h.blockIndex === blockIndex),
+    [data.highlights],
+  );
+
+  const exportData = useCallback(() => JSON.stringify(data, null, 2), [data]);
+
+  const importData = useCallback(
+    (jsonString: string) => {
+      try {
+        const parsed = JSON.parse(jsonString) as Partial<ReaderData>;
+        if (parsed && parsed.settings && Array.isArray(parsed.bookmarks) && Array.isArray(parsed.highlights)) {
+          const sanitized: ReaderData = {
+            settings: { ...DEFAULT_READER_SETTINGS, ...parsed.settings },
+            bookmarks: parsed.bookmarks,
+            highlights: parsed.highlights,
+            chapterBookmarks: Array.isArray(parsed.chapterBookmarks) ? parsed.chapterBookmarks : [],
+            lastRead: parsed.lastRead?.chapterId ? parsed.lastRead : undefined,
+          };
+          setData(sanitized);
+          persistAndSync(sanitized);
+          return true;
+        }
+      } catch (e) {
+        console.error('Invalid JSON for reader data', e);
       }
-    });
-  };
-
-  const isBookmarked = (chapterId: string, blockIndex: number) => {
-    return data.bookmarks.some((b) => b.chapterId === chapterId && b.blockIndex === blockIndex);
-  };
-
-  const toggleChapterBookmark = (chapterId: string) => {
-    setData((prev) => {
-      const exists = prev.chapterBookmarks?.includes(chapterId);
-      if (exists) {
-        return {
-          ...prev,
-          chapterBookmarks: (prev.chapterBookmarks || []).filter((id) => id !== chapterId),
-        };
-      } else {
-        return {
-          ...prev,
-          chapterBookmarks: [...(prev.chapterBookmarks || []), chapterId],
-        };
-      }
-    });
-  };
-
-  const isChapterBookmarked = (chapterId: string) => {
-    return data.chapterBookmarks?.includes(chapterId) ?? false;
-  };
-
-  const toggleHighlight = (chapterId: string, blockIndex: number) => {
-    setData((prev) => {
-      const exists = prev.highlights.some((h) => h.chapterId === chapterId && h.blockIndex === blockIndex);
-      if (exists) {
-        return {
-          ...prev,
-          highlights: prev.highlights.filter((h) => !(h.chapterId === chapterId && h.blockIndex === blockIndex)),
-        };
-      } else {
-        return {
-          ...prev,
-          highlights: [...prev.highlights, { chapterId, blockIndex }],
-        };
-      }
-    });
-  };
-
-  const isHighlighted = (chapterId: string, blockIndex: number) => {
-    return data.highlights.some((h) => h.chapterId === chapterId && h.blockIndex === blockIndex);
-  };
-
-  const exportData = () => {
-    return JSON.stringify(data, null, 2);
-  };
-
-  const importData = (jsonString: string) => {
-    try {
-      const parsed = JSON.parse(jsonString) as ReaderData;
-      if (parsed && parsed.settings && Array.isArray(parsed.bookmarks) && Array.isArray(parsed.highlights)) {
-        setData(parsed);
-        return true;
-      }
-    } catch (e) {
-      console.error('Invalid JSON for reader data', e);
-    }
-    return false;
-  };
+      return false;
+    },
+    [],
+  );
 
   return {
     settings: data.settings,
     bookmarks: data.bookmarks,
     highlights: data.highlights,
     chapterBookmarks: data.chapterBookmarks,
+    lastRead: data.lastRead,
     updateSettings,
+    resetSettings,
+    setLastRead,
     toggleBookmark,
     isBookmarked,
     toggleChapterBookmark,

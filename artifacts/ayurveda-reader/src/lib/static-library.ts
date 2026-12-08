@@ -25,6 +25,7 @@ export type LibraryChapter = {
   sourceId: string;
   sectionId: string;
   title: string;
+  sanskritTitle?: string;
   chapterNumber: number;
   url: string;
   language: string;
@@ -50,6 +51,18 @@ export type StaticLibrary = {
 };
 
 export const staticLibrary = libraryIndex as StaticLibrary;
+
+const SOURCE_SIGLA: Record<string, string> = {
+  ashtanga: 'AH',
+  charaka: 'CS',
+  cvj: 'AS',
+  madhava: 'MN',
+  sushruta: 'SS',
+};
+
+export function getSourceSigil(source: LibrarySource): string {
+  return SOURCE_SIGLA[source.id] ?? source.name.slice(0, 2).toUpperCase();
+}
 
 /**
  * Chapter text is intentionally NOT bundled into the application.
