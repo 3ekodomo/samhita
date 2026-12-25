@@ -5,6 +5,7 @@ import {
   Bookmark,
   BookMarked,
   Check,
+  CheckCircle2,
   ChevronRight,
   ListTree,
   RotateCcw,
@@ -61,7 +62,7 @@ export default function LibraryPage() {
   const [sectionFilter, setSectionFilter] = useState(initial.sectionFilter);
   const [showAllResults, setShowAllResults] = useState(false);
   const browseSectionRef = useRef<HTMLElement>(null);
-  const { lastRead, isChapterBookmarked } = useReaderSettings();
+  const { lastRead, isChapterBookmarked, isChapterRead, readChapters } = useReaderSettings();
 
   const library = staticLibrary;
   const sources = library.sources;
@@ -261,6 +262,12 @@ export default function LibraryPage() {
                     <span>{sthanaCount > 1 ? `${sthanaCount} Sthanas` : 'Single collection'}</span>
                     <span>·</span>
                     <span>{source.chapterCount} chapters</span>
+                    {readChapters.length > 0 && (() => {
+                      const readInSource = chapters.filter((c) => c.sourceId === source.id && isChapterRead(c.id)).length;
+                      return readInSource > 0 ? (
+                        <span className="ml-auto text-emerald-600 dark:text-emerald-400">{readInSource} read</span>
+                      ) : null;
+                    })()}
                   </div>
                 </button>
               );
@@ -309,7 +316,7 @@ export default function LibraryPage() {
                 placeholder={
                   activeSource
                     ? `Search in ${activeSource.name}…`
-                    : 'Search all 651 chapters (e.g. ज्वर, Marma, कर्ण)…'
+                    : `Search all ${library.totalChapters} chapters (e.g. ज्वर, Marma, कर्ण)…`
                 }
                 className="h-11 w-full rounded-lg border border-border bg-card pl-10 pr-9 text-sm outline-none transition-colors placeholder:text-muted-foreground/70 focus:border-accent focus:ring-2 focus:ring-accent/20"
                 data-testid="input-search-chapters"
@@ -423,6 +430,7 @@ export default function LibraryPage() {
                   source={sourceMap.get(chapter.sourceId)}
                   section={sectionMap.get(chapter.sectionId)}
                   bookmarked={isChapterBookmarked(chapter.id)}
+                  read={isChapterRead(chapter.id)}
                 />
               ))}
             </div>
@@ -461,11 +469,13 @@ function ChapterCard({
   source,
   section,
   bookmarked,
+  read,
 }: {
   chapter: Chapter;
   source?: Source;
   section?: Section;
   bookmarked: boolean;
+  read: boolean;
 }) {
   return (
     <Link
@@ -488,6 +498,11 @@ function ChapterCard({
             </>
           )}
           <span className="ml-auto flex items-center gap-1.5">
+            {read && (
+              <span title="Marked as read" className="text-emerald-600 dark:text-emerald-400">
+                <CheckCircle2 size={14} />
+              </span>
+            )}
             {bookmarked && <Bookmark size={13} className="fill-accent text-accent" />}
             <ArrowUpRight
               size={16}

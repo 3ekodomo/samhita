@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -6,9 +6,13 @@ import {
   Bookmark,
   BookOpen,
   Check,
+  CheckCircle2,
   CircleAlert,
   Copy,
   ExternalLink,
+  Eye,
+  EyeOff,
+  Hash,
   Highlighter,
   ListOrdered,
   LoaderCircle,
@@ -59,14 +63,65 @@ function extractVerseNumber(block: string): string | null {
   return match ? match[1].replace(/\s+/g, '') : null;
 }
 
+function toAsciiDigits(value: string): string {
+  return value.replace(/[०-९]/g, (d) => String(d.charCodeAt(0) - 0x0966));
+}
+
+async function copyTextWithFallback(text: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // fall through to legacy fallback
+  }
+  try {
+    const textarea = document.createElement('textarea');
+    textarea.value = text;
+    textarea.setAttribute('readonly', '');
+    textarea.style.position = 'fixed';
+    textarea.style.opacity = '0';
+    document.body.appendChild(textarea);
+    textarea.select();
+    const ok = document.execCommand('copy');
+    document.body.removeChild(textarea);
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+function highlightMatch(text: string, query: string): ReactNode {
+  const trimmed = query.trim();
+  if (!trimmed) return text;
+  const escaped = trimmed.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const regex = new RegExp(`(${escaped})`, 'gi');
+  const parts = text.split(regex);
+  if (parts.length === 1) return text;
+  return parts.map((part, i) =>
+    i % 2 === 1 ? (
+      <mark key={i} className="rounded bg-accent/35 px-0.5 text-inherit">
+        {part}
+      </mark>
+    ) : (
+      part
+    ),
+  );
+}
+
 function ReadableContent({
   content,
   chapterId,
   chapterTitle,
+  targetBlockIndex,
+  jumpRequest,
 }: {
   content: string;
   chapterId: string;
   chapterTitle: string;
+  targetBlockIndex?: number;
+  jumpRequest?: { index: number; nonce: number } | null;
 }) {
   const blocks = useMemo(
     () => content.split(/\n{2,}/).map((block) => block.trim()).filter(Boolean),
@@ -84,6 +139,8 @@ function ReadableContent({
     isHighlighted,
     toggleChapterBookmark,
     isChapterBookmarked,
+    toggleChapterRead,
+    isChapterRead,
     upsertNote,
     deleteNote,
     getNote,
@@ -97,6 +154,8 @@ function ReadableContent({
 
   const [studyFilter, setStudyFilter] = useState<StudyFilter>('all');
   const [inChapterQuery, setInChapterQuery] = useState('');
+  const [verseJump, setVerseJump] = useState('');
+  const [targetHighlightIndex, setTargetHighlightIndex] = useState<number | null>(null);
   const [copiedIndex, setCopiedIndex] = useState<number | null>(null);
   const [editingNoteIndex, setEditingNoteIndex] = useState<number | null>(null);
   const [noteDraft, setNoteDraft] = useState('');
@@ -154,10 +213,27 @@ function ReadableContent({
     }
   }, []);
 
+  const scrollToAndFlash = useCallback((index: number) => {
+    setStudyFilter('all');
+    setInChapterQuery('');
+    window.requestAnimationFrame(() => {
+      const el = blockRefs.current[index];
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        setTargetHighlightIndex(index);
+        window.setTimeout(() => {
+          setTargetHighlightIndex((cur) => (cur === index ? null : cur));
+        }, 2500);
+      }
+    });
+  }, []);
+
   useEffect(() => {
     stopTts();
     setStudyFilter('all');
     setInChapterQuery('');
+    setVerseJump('');
+    setTargetHighlightIndex(null);
     setEditingNoteIndex(null);
     return () => {
       if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
@@ -165,6 +241,20 @@ function ReadableContent({
       }
     };
   }, [chapterId, stopTts]);
+
+  useEffect(() => {
+    if (targetBlockIndex !== undefined && targetBlockIndex >= 0 && targetBlockIndex < blocks.length) {
+      const timer = window.setTimeout(() => scrollToAndFlash(targetBlockIndex), 80);
+      return () => window.clearTimeout(timer);
+    }
+    return undefined;
+  }, [targetBlockIndex, blocks.length, scrollToAndFlash]);
+
+  useEffect(() => {
+    if (jumpRequest && jumpRequest.index >= 0 && jumpRequest.index < blocks.length) {
+      scrollToAndFlash(jumpRequest.index);
+    }
+  }, [jumpRequest, blocks.length, scrollToAndFlash]);
 
   // Escape key stops TTS
   useEffect(() => {
@@ -305,14 +395,14 @@ function ReadableContent({
   }, [ttsPos, ttsQueue, blocks, settings.ttsRate, settings.ttsVoiceURI, settings.ttsAutoScroll]);
 
   const handleCopy = async (text: string, index: number) => {
-    try {
-      await navigator.clipboard.writeText(text);
+    const ok = await copyTextWithFallback(text);
+    if (ok) {
       setCopiedIndex(index);
       window.setTimeout(() => {
         setCopiedIndex((cur) => (cur === index ? null : cur));
       }, 1500);
-    } catch {
-      // ignore clipboard error
+    } else {
+      toast({ title: 'Copy failed', description: 'Clipboard access was blocked.', variant: 'destructive' });
     }
   };
 
@@ -323,14 +413,45 @@ function ReadableContent({
       '',
       ...highlightedIndices.map((idx) => blocks[idx]),
     ].join('\n\n');
-    try {
-      await navigator.clipboard.writeText(compiled);
+    const ok = await copyTextWithFallback(compiled);
+    if (ok) {
       toast({
         title: 'Highlights copied',
         description: `Copied ${highlightedIndices.length} highlighted ${highlightedIndices.length === 1 ? 'section' : 'sections'}.`,
       });
-    } catch {
+    } else {
       toast({ title: 'Copy failed', description: 'Clipboard access was blocked.', variant: 'destructive' });
+    }
+  };
+
+  const handleCopyChapter = async () => {
+    const compiled = [chapterTitle, '', ...blocks].join('\n\n');
+    const ok = await copyTextWithFallback(compiled);
+    if (ok) {
+      toast({ title: 'Chapter copied', description: 'Full chapter text copied to clipboard.' });
+    } else {
+      toast({ title: 'Copy failed', description: 'Clipboard access was blocked.', variant: 'destructive' });
+    }
+  };
+
+  const handleVerseJump = (e: React.FormEvent) => {
+    e.preventDefault();
+    const target = toAsciiDigits(verseJump.trim());
+    if (!target) return;
+    const foundIndex = blocks.findIndex((b) => {
+      const vn = extractVerseNumber(b);
+      if (!vn) return false;
+      const asciiVn = toAsciiDigits(vn);
+      return asciiVn === target || asciiVn.startsWith(`${target}/`);
+    });
+    if (foundIndex >= 0) {
+      scrollToAndFlash(foundIndex);
+      setVerseJump('');
+    } else {
+      toast({
+        title: `Shloka ${verseJump.trim()} not found`,
+        description: 'Try another verse number in this chapter.',
+      });
     }
   };
 
@@ -363,6 +484,7 @@ function ReadableContent({
   }, [blocks, studyFilter, inChapterQuery, highlightedSet, bookmarkedSet, noteSet]);
 
   const isChapBookmarked = isChapterBookmarked(chapterId);
+  const isChapRead = isChapterRead(chapterId);
   const ttsSupported = typeof window !== 'undefined' && 'speechSynthesis' in window;
   const ttsModeLabel =
     ttsMode === 'highlights'
@@ -376,7 +498,7 @@ function ReadableContent({
   return (
     <div>
       {/* Primary Action Toolbar */}
-      <div className="mb-5 flex flex-wrap items-center gap-2.5 border-b border-border/70 pb-5">
+      <div className="mb-5 flex flex-wrap items-center gap-2 border-b border-border/70 pb-5">
         <button
           type="button"
           onClick={() => toggleChapterBookmark(chapterId)}
@@ -387,7 +509,41 @@ function ReadableContent({
           }`}
         >
           <Bookmark size={14} className={isChapBookmarked ? 'fill-current' : ''} />
-          {isChapBookmarked ? 'Chapter Bookmarked' : 'Bookmark Chapter'}
+          {isChapBookmarked ? 'Bookmarked' : 'Bookmark'}
+        </button>
+
+        <button
+          type="button"
+          onClick={() => toggleChapterRead(chapterId)}
+          className={`inline-flex items-center gap-2 rounded-lg border px-3.5 py-2 text-xs font-semibold transition-colors ${
+            isChapRead
+              ? 'border-emerald-600/70 bg-emerald-600/15 text-emerald-700 dark:text-emerald-300'
+              : 'border-border bg-card text-muted-foreground hover:border-accent hover:text-primary'
+          }`}
+          data-testid="button-toggle-chapter-read"
+          title={isChapRead ? 'Marked as read (click to unmark)' : 'Mark this chapter as read'}
+        >
+          <CheckCircle2 size={14} />
+          {isChapRead ? 'Read' : 'Mark Read'}
+        </button>
+
+        <button
+          type="button"
+          onClick={() => updateSettings({ hideShlokaControls: !settings.hideShlokaControls })}
+          className={`inline-flex items-center gap-2 rounded-lg border px-3.5 py-2 text-xs font-semibold transition-colors ${
+            settings.hideShlokaControls
+              ? 'border-primary bg-primary text-primary-foreground'
+              : 'border-border bg-card text-muted-foreground hover:border-accent hover:text-primary'
+          }`}
+          data-testid="button-toggle-shloka-options"
+          title={
+            settings.hideShlokaControls
+              ? 'Show the action buttons below each shloka'
+              : 'Hide the action buttons below each shloka for easier text selection and copying'
+          }
+        >
+          {settings.hideShlokaControls ? <Eye size={14} /> : <EyeOff size={14} />}
+          {settings.hideShlokaControls ? 'Show Options' : 'Hide Options'}
         </button>
 
         {ttsSupported && (
@@ -469,10 +625,20 @@ function ReadableContent({
             <Copy size={13} /> Copy Highlights
           </button>
         )}
+
+        <button
+          type="button"
+          onClick={handleCopyChapter}
+          className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-card px-3 py-2 text-xs font-medium text-muted-foreground transition-colors hover:border-accent hover:text-primary"
+          title="Copy the entire chapter text"
+          data-testid="button-copy-chapter"
+        >
+          <Copy size={13} /> Copy Chapter
+        </button>
       </div>
 
-      {/* Study Filter & In-Chapter Search Bar */}
-      <div className="mb-8 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+      {/* Study Filter, Verse Jump & In-Chapter Search Bar */}
+      <div className="mb-8 flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
         <div className="flex flex-wrap items-center gap-1.5">
           {(
             [
@@ -498,27 +664,42 @@ function ReadableContent({
           ))}
         </div>
 
-        <label className="relative w-full sm:w-64">
-          <span className="sr-only">Find in chapter</span>
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" size={14} />
-          <input
-            type="search"
-            value={inChapterQuery}
-            onChange={(e) => setInChapterQuery(e.target.value)}
-            placeholder="Find in chapter…"
-            className="h-9 w-full rounded-lg border border-border bg-card pl-8 pr-8 text-xs outline-none transition-colors placeholder:text-muted-foreground/70 focus:border-accent"
-          />
-          {inChapterQuery && (
-            <button
-              type="button"
-              onClick={() => setInChapterQuery('')}
-              className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-muted-foreground hover:text-foreground"
-              aria-label="Clear find"
-            >
-              <X size={13} />
-            </button>
-          )}
-        </label>
+        <div className="flex items-center gap-2">
+          <form onSubmit={handleVerseJump} className="relative w-28 shrink-0">
+            <Hash className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" size={13} />
+            <input
+              type="text"
+              value={verseJump}
+              onChange={(e) => setVerseJump(e.target.value)}
+              placeholder="Shloka #"
+              aria-label="Jump to shloka number"
+              className="h-9 w-full rounded-lg border border-border bg-card pl-7 pr-2 text-xs outline-none transition-colors placeholder:text-muted-foreground/70 focus:border-accent"
+              data-testid="input-verse-jump"
+            />
+          </form>
+
+          <label className="relative flex-1 sm:w-56 sm:flex-initial">
+            <span className="sr-only">Find in chapter</span>
+            <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" size={14} />
+            <input
+              type="search"
+              value={inChapterQuery}
+              onChange={(e) => setInChapterQuery(e.target.value)}
+              placeholder="Find in chapter…"
+              className="h-9 w-full rounded-lg border border-border bg-card pl-8 pr-8 text-xs outline-none transition-colors placeholder:text-muted-foreground/70 focus:border-accent"
+            />
+            {inChapterQuery && (
+              <button
+                type="button"
+                onClick={() => setInChapterQuery('')}
+                className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-muted-foreground hover:text-foreground"
+                aria-label="Clear find"
+              >
+                <X size={13} />
+              </button>
+            )}
+          </label>
+        </div>
       </div>
 
       {/* Shlokas / Content */}
@@ -538,7 +719,9 @@ function ReadableContent({
         </div>
       ) : (
         <div
-          className="font-devanagari flex flex-col text-foreground/95"
+          className={`${settings.fontStyle === 'sans' ? 'font-devanagari-sans' : 'font-devanagari'} ${
+            settings.readingWidth === 'narrow' ? 'max-w-2xl' : ''
+          } flex flex-col text-foreground/95`}
           style={{
             fontSize: `clamp(${17 * settings.textSize}px, ${2.2 * settings.textSize}vw, ${22 * settings.textSize}px)`,
             lineHeight: settings.spacing,
@@ -551,8 +734,9 @@ function ReadableContent({
             const highlighted = isHighlighted(chapterId, index);
             const savedNote = getNote(chapterId, index);
             const isEditingNote = editingNoteIndex === index;
-            const verseNum = kind === 'verse' ? extractVerseNumber(block) : null;
+            const verseNum = kind === 'verse' && settings.showVerseNumbers ? extractVerseNumber(block) : null;
             const isSpeaking = activeBlockIndex === index;
+            const isJumpTarget = targetHighlightIndex === index;
 
             if (kind === 'heading') {
               return (
@@ -561,11 +745,11 @@ function ReadableContent({
                   ref={(el) => {
                     blockRefs.current[index] = el;
                   }}
-                  className={`mt-4 border-l-2 border-accent pl-3 font-devanagari text-[0.92em] font-semibold tracking-wide text-primary ${
-                    isSpeaking ? 'rounded bg-emerald-500/10 py-1 pr-2' : ''
+                  className={`mt-4 border-l-2 border-accent pl-3 text-[0.92em] font-semibold tracking-wide text-primary ${
+                    isSpeaking ? 'rounded bg-emerald-500/10 py-1 pr-2' : isJumpTarget ? 'rounded bg-accent/15 py-1 pr-2 ring-2 ring-accent/60' : ''
                   }`}
                 >
-                  {block}
+                  {highlightMatch(block, inChapterQuery)}
                 </h2>
               );
             }
@@ -577,11 +761,11 @@ function ReadableContent({
                   ref={(el) => {
                     blockRefs.current[index] = el;
                   }}
-                  className={`mt-2 font-devanagari text-[0.9em] italic text-accent ${
-                    isSpeaking ? 'rounded bg-emerald-500/10 px-2 py-1' : ''
+                  className={`mt-2 text-[0.9em] italic text-accent ${
+                    isSpeaking ? 'rounded bg-emerald-500/10 px-2 py-1' : isJumpTarget ? 'rounded bg-accent/15 px-2 py-1 ring-2 ring-accent/60' : ''
                   }`}
                 >
-                  {block}
+                  {highlightMatch(block, inChapterQuery)}
                 </p>
               );
             }
@@ -589,7 +773,7 @@ function ReadableContent({
             if (kind === 'citation') {
               return (
                 <p key={index} className="-mt-2 font-mono-custom text-xs tracking-wide text-muted-foreground">
-                  {block}
+                  {highlightMatch(block, inChapterQuery)}
                 </p>
               );
             }
@@ -601,11 +785,15 @@ function ReadableContent({
                   ref={(el) => {
                     blockRefs.current[index] = el;
                   }}
-                  className={`mt-4 rounded-xl border px-5 py-4 text-center font-devanagari text-[0.9em] leading-relaxed text-primary ${
-                    isSpeaking ? 'border-emerald-500 bg-emerald-500/10' : 'border-border/80 bg-secondary/45'
+                  className={`mt-4 rounded-xl border px-5 py-4 text-center text-[0.9em] leading-relaxed text-primary ${
+                    isSpeaking
+                      ? 'border-emerald-500 bg-emerald-500/10'
+                      : isJumpTarget
+                        ? 'border-accent bg-accent/10 ring-2 ring-accent/60'
+                        : 'border-border/80 bg-secondary/45'
                   }`}
                 >
-                  {block}
+                  {highlightMatch(block, inChapterQuery)}
                 </div>
               );
             }
@@ -619,11 +807,13 @@ function ReadableContent({
                 className={`group relative rounded-xl border px-4 py-3.5 transition-colors sm:px-5 ${
                   isSpeaking
                     ? 'border-emerald-500/70 bg-emerald-500/10 shadow-sm'
-                    : highlighted
-                      ? 'border-amber-400/50 bg-amber-400/15'
-                      : bookmarked
-                        ? 'border-accent/50 bg-accent/5'
-                        : 'border-transparent hover:border-border/70 hover:bg-card/60'
+                    : isJumpTarget
+                      ? 'border-accent bg-accent/10 ring-2 ring-accent/60'
+                      : highlighted
+                        ? 'border-amber-400/50 bg-amber-400/15'
+                        : bookmarked
+                          ? 'border-accent/50 bg-accent/5'
+                          : 'border-transparent hover:border-border/70 hover:bg-card/60'
                 }`}
               >
                 <div className="flex items-start gap-3 sm:gap-4">
@@ -633,16 +823,16 @@ function ReadableContent({
                     </span>
                   )}
                   <p className="min-w-0 flex-1 whitespace-pre-line break-words text-[inherit] leading-[inherit]">
-                    {block}
+                    {highlightMatch(block, inChapterQuery)}
                   </p>
                 </div>
 
                 {/* Saved Note Display */}
                 {savedNote && !isEditingNote && (
-                  <div className="mt-3 flex items-start justify-between gap-2 rounded-lg border border-border/70 bg-background/80 px-3 py-2 text-xs text-foreground/85 sm:ml-13">
+                  <div className="mt-3 flex select-none items-start justify-between gap-2 rounded-lg border border-border/70 bg-background/80 px-3 py-2 text-xs text-foreground/85 sm:ml-13">
                     <div className="flex items-start gap-2">
                       <StickyNote size={13} className="mt-0.5 shrink-0 text-accent" />
-                      <p className="whitespace-pre-wrap font-sans leading-relaxed">{savedNote}</p>
+                      <p className="select-text whitespace-pre-wrap font-sans leading-relaxed">{savedNote}</p>
                     </div>
                     <button
                       type="button"
@@ -696,7 +886,10 @@ function ReadableContent({
                 )}
 
                 {!settings.hideShlokaControls && (
-                  <div className="mt-2.5 flex items-center justify-end gap-1.5 opacity-100 transition-opacity md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100">
+                  <div
+                    className="mt-2.5 flex select-none items-center justify-end gap-1.5 opacity-100 transition-opacity md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100"
+                    data-testid={`shloka-controls-${index}`}
+                  >
                     <button
                       type="button"
                       onClick={() => toggleBookmark(chapterId, index)}
@@ -836,20 +1029,25 @@ function ReadableContent({
 }
 
 export default function ChapterPage() {
-  const params = useParams<{ chapterId?: string }>();
+  const params = useParams<{ chapterId?: string; blockIndex?: string }>();
   const [, navigate] = useLocation();
   const chapterId = params.chapterId ?? '';
+  const parsedBlockIndex = params.blockIndex !== undefined ? Number(params.blockIndex) : NaN;
+  const targetBlockIndex = Number.isInteger(parsedBlockIndex) && parsedBlockIndex >= 0 ? parsedBlockIndex : undefined;
   const library = staticLibrary;
   const chapter = library.chapters.find((item) => item.id === chapterId);
   const [content, setContent] = useState<LibraryChapterContent | undefined>();
   const [loading, setLoading] = useState(Boolean(chapterId));
   const [scrollProgress, setScrollProgress] = useState(0);
   const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
-  const { setLastRead } = useReaderSettings();
+  const [jumpRequest, setJumpRequest] = useState<{ index: number; nonce: number } | null>(null);
+  const { settings, setLastRead } = useReaderSettings();
 
   useEffect(() => {
-    window.scrollTo({ top: 0, behavior: 'auto' });
-  }, [chapterId]);
+    if (targetBlockIndex === undefined) {
+      window.scrollTo({ top: 0, behavior: 'auto' });
+    }
+  }, [chapterId, targetBlockIndex]);
 
   useEffect(() => {
     const onScroll = () => {
@@ -905,6 +1103,16 @@ export default function ChapterPage() {
   const next = currentIndex >= 0 && currentIndex < sourceChapters.length - 1 ? sourceChapters[currentIndex + 1] : undefined;
   const source = library.sources.find((item) => item.id === chapter?.sourceId);
   const section = library.sections.find((item) => item.id === chapter?.sectionId);
+
+  const chapterHeadings = useMemo(() => {
+    if (!content?.content) return [];
+    return content.content
+      .split(/\n{2,}/)
+      .map((b) => b.trim())
+      .filter(Boolean)
+      .map((block, index) => ({ block, index, kind: classifyBlock(block) }))
+      .filter((item) => item.kind === 'heading');
+  }, [content?.content]);
 
   // Keyboard arrow navigation between chapters
   useEffect(() => {
@@ -973,7 +1181,7 @@ export default function ChapterPage() {
         />
       </div>
 
-      <article className="mx-auto max-w-[1140px] px-5 pb-28 pt-8 md:px-10 md:pt-12">
+      <article className={`mx-auto px-5 pb-28 pt-8 md:px-10 md:pt-12 ${settings.readingWidth === 'wide' ? 'max-w-[1320px]' : 'max-w-[1140px]'}`}>
         <div className="flex flex-wrap items-center justify-between gap-3">
           <Link
             href="/"
@@ -1077,6 +1285,8 @@ export default function ChapterPage() {
                 content={content.content}
                 chapterId={chapter.id}
                 chapterTitle={chapter.sanskritTitle ?? chapter.title}
+                targetBlockIndex={targetBlockIndex}
+                jumpRequest={jumpRequest}
               />
             ) : (
               <div className="rounded-lg border border-dashed border-border p-8 text-center" data-testid="status-chapter-empty">
@@ -1088,6 +1298,29 @@ export default function ChapterPage() {
 
           <aside className="hidden lg:block">
             <div className="sticky top-24 space-y-6">
+              {chapterHeadings.length > 0 && (
+                <div className="rounded-xl border border-border/80 bg-card p-4">
+                  <div className="mb-3 flex items-center gap-2 px-1">
+                    <BookOpen size={14} className="text-accent" />
+                    <span className="font-mono-custom text-[10px] uppercase tracking-[0.18em] text-muted-foreground">
+                      In this chapter ({chapterHeadings.length})
+                    </span>
+                  </div>
+                  <div className="max-h-[260px] space-y-1 overflow-y-auto pr-1">
+                    {chapterHeadings.map((h) => (
+                      <button
+                        key={h.index}
+                        type="button"
+                        onClick={() => setJumpRequest({ index: h.index, nonce: Date.now() })}
+                        className="block w-full rounded-md px-2.5 py-1.5 text-left font-devanagari text-xs leading-snug text-muted-foreground transition-colors hover:bg-muted hover:text-primary"
+                      >
+                        {h.block}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               <div className="rounded-xl border border-border/80 bg-card p-5">
                 <p className="font-mono-custom text-[10px] uppercase tracking-[0.2em] text-accent">Collection</p>
                 <p className="mt-2 font-display text-xl leading-tight text-primary">{content.sourceTitle}</p>

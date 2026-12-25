@@ -7,6 +7,9 @@ export type ReaderSettings = {
   ttsRate: number;
   ttsVoiceURI?: string;
   ttsAutoScroll: boolean;
+  fontStyle: 'serif' | 'sans';
+  readingWidth: 'narrow' | 'comfortable' | 'wide';
+  showVerseNumbers: boolean;
 };
 
 export type Bookmark = {
@@ -37,6 +40,7 @@ export type ReaderData = {
   highlights: Highlight[];
   chapterBookmarks: string[];
   notes: ShlokaNote[];
+  readChapters: string[];
   lastRead?: LastRead;
 };
 
@@ -46,6 +50,9 @@ export const DEFAULT_READER_SETTINGS: ReaderSettings = {
   hideShlokaControls: false,
   ttsRate: 1,
   ttsAutoScroll: true,
+  fontStyle: 'serif',
+  readingWidth: 'comfortable',
+  showVerseNumbers: true,
 };
 
 const STORAGE_KEY = 'ayurveda-reader-data';
@@ -62,6 +69,7 @@ function readStoredData(): ReaderData {
         highlights: Array.isArray(parsed.highlights) ? parsed.highlights : [],
         chapterBookmarks: Array.isArray(parsed.chapterBookmarks) ? parsed.chapterBookmarks : [],
         notes: Array.isArray(parsed.notes) ? parsed.notes : [],
+        readChapters: Array.isArray(parsed.readChapters) ? parsed.readChapters : [],
         lastRead: parsed.lastRead?.chapterId ? parsed.lastRead : undefined,
       };
     }
@@ -74,6 +82,7 @@ function readStoredData(): ReaderData {
     highlights: [],
     chapterBookmarks: [],
     notes: [],
+    readChapters: [],
   };
 }
 
@@ -249,6 +258,26 @@ export function useReaderSettings() {
     [data.notes],
   );
 
+  const toggleChapterRead = useCallback(
+    (chapterId: string) => {
+      commit((prev) => {
+        const exists = prev.readChapters.includes(chapterId);
+        return {
+          ...prev,
+          readChapters: exists
+            ? prev.readChapters.filter((id) => id !== chapterId)
+            : [...prev.readChapters, chapterId],
+        };
+      });
+    },
+    [commit],
+  );
+
+  const isChapterRead = useCallback(
+    (chapterId: string) => data.readChapters.includes(chapterId),
+    [data.readChapters],
+  );
+
   const exportData = useCallback(() => JSON.stringify(data, null, 2), [data]);
 
   const importData = useCallback(
@@ -262,6 +291,7 @@ export function useReaderSettings() {
             highlights: parsed.highlights,
             chapterBookmarks: Array.isArray(parsed.chapterBookmarks) ? parsed.chapterBookmarks : [],
             notes: Array.isArray(parsed.notes) ? parsed.notes : [],
+            readChapters: Array.isArray(parsed.readChapters) ? parsed.readChapters : [],
             lastRead: parsed.lastRead?.chapterId ? parsed.lastRead : undefined,
           };
           setData(sanitized);
@@ -282,6 +312,7 @@ export function useReaderSettings() {
     highlights: data.highlights,
     chapterBookmarks: data.chapterBookmarks,
     notes: data.notes,
+    readChapters: data.readChapters,
     lastRead: data.lastRead,
     updateSettings,
     resetSettings,
@@ -295,6 +326,8 @@ export function useReaderSettings() {
     upsertNote,
     deleteNote,
     getNote,
+    toggleChapterRead,
+    isChapterRead,
     exportData,
     importData,
   };

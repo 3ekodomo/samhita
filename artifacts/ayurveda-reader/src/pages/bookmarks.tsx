@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'wouter';
-import { ArrowRight, Bookmark, BookOpen, Copy, Highlighter, Square, StickyNote, Trash2, Volume2 } from 'lucide-react';
+import { ArrowRight, Bookmark, BookOpen, Check, Copy, Highlighter, Pencil, Search, Square, StickyNote, Trash2, Volume2, X } from 'lucide-react';
 import { useReaderSettings } from '@/hooks/use-reader-settings';
 import { getStaticChapterContent, staticLibrary } from '@/lib/static-library';
 import { useToast } from '@/hooks/use-toast';
@@ -15,13 +15,19 @@ export default function BookmarksPage() {
     toggleChapterBookmark,
     toggleBookmark,
     toggleHighlight,
+    upsertNote,
     deleteNote,
   } = useReaderSettings();
   const { toast } = useToast();
 
   const [blockPreviews, setBlockPreviews] = useState<Record<string, string[]>>({});
+  const fetchedIdsRef = useRef<Set<string>>(new Set());
   const [filter, setFilter] = useState<'all' | 'chapters' | 'shlokas' | 'highlights' | 'notes'>('all');
+  const [searchQuery, setSearchQuery] = useState('');
   const [playingHighlightPos, setPlayingHighlightPos] = useState<number | null>(null);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [editingNoteKey, setEditingNoteKey] = useState<string | null>(null);
+  const [noteDraft, setNoteDraft] = useState('');
 
   const referencedChapterIds = useMemo(() => {
     const ids = new Set<string>();
@@ -34,7 +40,8 @@ export default function BookmarksPage() {
   useEffect(() => {
     let cancelled = false;
     referencedChapterIds.forEach((id) => {
-      if (blockPreviews[id]) return;
+      if (fetchedIdsRef.current.has(id)) return;
+      fetchedIdsRef.current.add(id);
       getStaticChapterContent(id)
         .then((res) => {
           if (cancelled || !res?.content) return;
@@ -45,13 +52,13 @@ export default function BookmarksPage() {
           setBlockPreviews((prev) => ({ ...prev, [id]: blocks }));
         })
         .catch(() => {
-          // ignore fetch error
+          fetchedIdsRef.current.delete(id);
         });
     });
     return () => {
       cancelled = true;
     };
-  }, [referencedChapterIds, blockPreviews]);
+  }, [referencedChapterIds]);
 
   useEffect(() => {
     return () => {
@@ -112,8 +119,50 @@ export default function BookmarksPage() {
   const sectionMap = useMemo(() => new Map(staticLibrary.sections.map((s) => [s.id, s])), []);
   const chapterMap = useMemo(() => new Map(staticLibrary.chapters.map((c) => [c.id, c])), []);
 
+  const q = searchQuery.trim().toLowerCase();
+  const matchesQuery = (chapterId: string, blockIndex?: number, extraText?: string) => {
+    if (!q) return true;
+    const chap = chapterMap.get(chapterId);
+    const src = chap ? sourceMap.get(chap.sourceId) : undefined;
+    const preview = blockIndex !== undefined ? blockPreviews[chapterId]?.[blockIndex] ?? '' : '';
+    return [
+      chap?.title ?? '',
+      chap?.sanskritTitle ?? '',
+      src?.name ?? '',
+      preview,
+      extraText ?? '',
+    ].some((v) => v.toLowerCase().includes(q));
+  };
+
+  const filteredChapterBookmarks = useMemo(
+    () => chapterBookmarks.filter((id) => matchesQuery(id)),
+    [chapterBookmarks, q, chapterMap, sourceMap],
+  );
+  const filteredHighlights = useMemo(
+    () => highlights.filter((h) => matchesQuery(h.chapterId, h.blockIndex)),
+    [highlights, q, blockPreviews, chapterMap, sourceMap],
+  );
+  const filteredBookmarks = useMemo(
+    () => bookmarks.filter((b) => matchesQuery(b.chapterId, b.blockIndex)),
+    [bookmarks, q, blockPreviews, chapterMap, sourceMap],
+  );
+  const filteredNotes = useMemo(
+    () => notes.filter((n) => matchesQuery(n.chapterId, n.blockIndex, n.text)),
+    [notes, q, blockPreviews, chapterMap, sourceMap],
+  );
+
   const hasItems = chapterBookmarks.length > 0 || bookmarks.length > 0 || highlights.length > 0 || notes.length > 0;
   const ttsSupported = typeof window !== 'undefined' && 'speechSynthesis' in window;
+
+  const handleCopyText = async (text: string, key: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedKey(key);
+      window.setTimeout(() => setCopiedKey((cur) => (cur === key ? null : cur)), 1500);
+    } catch {
+      toast({ title: 'Copy failed', description: 'Clipboard access was blocked.', variant: 'destructive' });
+    }
+  };
 
   const handleCopyAllHighlights = async () => {
     if (playableHighlights.length === 0) return;
@@ -135,17 +184,43 @@ export default function BookmarksPage() {
 
   return (
     <div className="mx-auto max-w-[1140px] px-5 pb-24 pt-8 md:px-10 md:pt-12">
-      <header className="mb-8 flex flex-col gap-6 border-b border-border pb-7 lg:flex-row lg:items-end lg:justify-between">
-        <div className="flex items-center gap-4">
-          <div className="grid h-12 w-12 shrink-0 place-items-center rounded-xl bg-accent/15 text-accent">
-            <Bookmark size={22} />
+      <header className="mb-8 flex flex-col gap-6 border-b border-border pb-7">
+        <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
+          <div className="flex items-center gap-4">
+            <div className="grid h-12 w-12 shrink-0 place-items-center rounded-xl bg-accent/15 text-accent">
+              <Bookmark size={22} />
+            </div>
+            <div>
+              <h1 className="font-display text-3xl font-medium tracking-tight text-primary">Saved & Study Notes</h1>
+              <p className="mt-1 text-sm text-muted-foreground">
+                Your bookmarked chapters, shlokas, highlighted lines, and study notes.
+              </p>
+            </div>
           </div>
-          <div>
-            <h1 className="font-display text-3xl font-medium tracking-tight text-primary">Saved & Study Notes</h1>
-            <p className="mt-1 text-sm text-muted-foreground">
-              Your bookmarked chapters, shlokas, highlighted lines, and study notes.
-            </p>
-          </div>
+
+          {hasItems && (
+            <label className="relative w-full lg:w-64">
+              <span className="sr-only">Search saved items</span>
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" size={14} />
+              <input
+                type="search"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search saved items…"
+                className="h-9 w-full rounded-lg border border-border bg-card pl-8 pr-8 text-xs outline-none transition-colors placeholder:text-muted-foreground/70 focus:border-accent"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-muted-foreground hover:text-foreground"
+                  aria-label="Clear search"
+                >
+                  <X size={13} />
+                </button>
+              )}
+            </label>
+          )}
         </div>
 
         {hasItems && (
@@ -192,14 +267,14 @@ export default function BookmarksPage() {
         </div>
       ) : (
         <div className="space-y-10">
-          {(filter === 'all' || filter === 'chapters') && chapterBookmarks.length > 0 && (
+          {(filter === 'all' || filter === 'chapters') && filteredChapterBookmarks.length > 0 && (
             <section>
               <h2 className="mb-4 flex items-center gap-2 font-display text-2xl text-primary">
                 <BookOpen size={18} className="text-accent" />
                 Bookmarked Chapters
               </h2>
               <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                {chapterBookmarks.map((chapterId) => {
+                {filteredChapterBookmarks.map((chapterId) => {
                   const chapter = chapterMap.get(chapterId);
                   if (!chapter) return null;
                   const source = sourceMap.get(chapter.sourceId);
@@ -247,7 +322,7 @@ export default function BookmarksPage() {
             </section>
           )}
 
-          {(filter === 'all' || filter === 'highlights') && highlights.length > 0 && (
+          {(filter === 'all' || filter === 'highlights') && filteredHighlights.length > 0 && (
             <section>
               <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
                 <h2 className="flex items-center gap-2 font-display text-2xl text-primary">
@@ -292,11 +367,12 @@ export default function BookmarksPage() {
                 </div>
               </div>
               <div className="grid gap-3 md:grid-cols-2">
-                {highlights.map((h) => {
+                {filteredHighlights.map((h) => {
                   const chapter = chapterMap.get(h.chapterId);
                   if (!chapter) return null;
                   const source = sourceMap.get(chapter.sourceId);
                   const preview = blockPreviews[h.chapterId]?.[h.blockIndex];
+                  const itemKey = `hl-${h.chapterId}-${h.blockIndex}`;
                   const isPlaying =
                     playingHighlightPos !== null &&
                     playableHighlights[playingHighlightPos]?.chapterId === h.chapterId &&
@@ -304,13 +380,13 @@ export default function BookmarksPage() {
 
                   return (
                     <div
-                      key={`hl-${h.chapterId}-${h.blockIndex}`}
+                      key={itemKey}
                       className={`group flex flex-col justify-between gap-3 rounded-xl border bg-card p-4 transition-all hover:border-accent/70 hover:shadow-sm ${
                         isPlaying ? 'border-emerald-500 ring-1 ring-emerald-500/40' : 'border-border'
                       }`}
                     >
                       <div className="flex items-start justify-between gap-3">
-                        <Link href={`/chapter/${chapter.id}`} className="min-w-0 flex-1">
+                        <Link href={`/chapter/${chapter.id}/${h.blockIndex}`} className="min-w-0 flex-1">
                           <p className="font-mono-custom text-[10px] uppercase tracking-[0.14em] text-accent">
                             {source?.name} · Section {h.blockIndex + 1}
                           </p>
@@ -318,19 +394,32 @@ export default function BookmarksPage() {
                             {chapter.sanskritTitle ?? chapter.title}
                           </p>
                         </Link>
-                        <button
-                          type="button"
-                          onClick={() => toggleHighlight(h.chapterId, h.blockIndex)}
-                          className="rounded-md p-1.5 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
-                          aria-label="Remove highlight"
-                          title="Remove"
-                        >
-                          <Trash2 size={14} />
-                        </button>
+                        <div className="flex shrink-0 items-center gap-1">
+                          {preview && (
+                            <button
+                              type="button"
+                              onClick={() => handleCopyText(preview, itemKey)}
+                              className="rounded-md p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+                              aria-label="Copy highlighted shloka"
+                              title="Copy"
+                            >
+                              {copiedKey === itemKey ? <Check size={14} className="text-emerald-600" /> : <Copy size={14} />}
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => toggleHighlight(h.chapterId, h.blockIndex)}
+                            className="rounded-md p-1.5 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                            aria-label="Remove highlight"
+                            title="Remove"
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        </div>
                       </div>
                       {preview && (
                         <Link
-                          href={`/chapter/${chapter.id}`}
+                          href={`/chapter/${chapter.id}/${h.blockIndex}`}
                           className="line-clamp-3 whitespace-pre-line rounded-lg border border-amber-400/40 bg-amber-400/15 px-3 py-2 font-devanagari text-sm leading-relaxed text-foreground/95"
                         >
                           {preview}
@@ -343,26 +432,27 @@ export default function BookmarksPage() {
             </section>
           )}
 
-          {(filter === 'all' || filter === 'shlokas') && bookmarks.length > 0 && (
+          {(filter === 'all' || filter === 'shlokas') && filteredBookmarks.length > 0 && (
             <section>
               <h2 className="mb-4 flex items-center gap-2 font-display text-2xl text-primary">
                 <Bookmark size={18} className="text-accent" />
                 Bookmarked Shlokas
               </h2>
               <div className="grid gap-3 md:grid-cols-2">
-                {bookmarks.map((b) => {
+                {filteredBookmarks.map((b) => {
                   const chapter = chapterMap.get(b.chapterId);
                   if (!chapter) return null;
                   const source = sourceMap.get(chapter.sourceId);
                   const preview = blockPreviews[b.chapterId]?.[b.blockIndex];
+                  const itemKey = `bm-${b.chapterId}-${b.blockIndex}`;
 
                   return (
                     <div
-                      key={`bm-${b.chapterId}-${b.blockIndex}`}
+                      key={itemKey}
                       className="group flex flex-col justify-between gap-3 rounded-xl border border-border bg-card p-4 transition-all hover:border-accent/70 hover:shadow-sm"
                     >
                       <div className="flex items-start justify-between gap-3">
-                        <Link href={`/chapter/${chapter.id}`} className="min-w-0 flex-1">
+                        <Link href={`/chapter/${chapter.id}/${b.blockIndex}`} className="min-w-0 flex-1">
                           <p className="font-mono-custom text-[10px] uppercase tracking-[0.14em] text-accent">
                             {source?.name} · Section {b.blockIndex + 1}
                           </p>
@@ -370,19 +460,32 @@ export default function BookmarksPage() {
                             {chapter.sanskritTitle ?? chapter.title}
                           </p>
                         </Link>
-                        <button
-                          type="button"
-                          onClick={() => toggleBookmark(b.chapterId, b.blockIndex)}
-                          className="rounded-md p-1.5 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
-                          aria-label="Remove shloka bookmark"
-                          title="Remove"
-                        >
-                          <Trash2 size={14} />
-                        </button>
+                        <div className="flex shrink-0 items-center gap-1">
+                          {preview && (
+                            <button
+                              type="button"
+                              onClick={() => handleCopyText(preview, itemKey)}
+                              className="rounded-md p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+                              aria-label="Copy bookmarked shloka"
+                              title="Copy"
+                            >
+                              {copiedKey === itemKey ? <Check size={14} className="text-emerald-600" /> : <Copy size={14} />}
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => toggleBookmark(b.chapterId, b.blockIndex)}
+                            className="rounded-md p-1.5 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                            aria-label="Remove shloka bookmark"
+                            title="Remove"
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        </div>
                       </div>
                       {preview && (
                         <Link
-                          href={`/chapter/${chapter.id}`}
+                          href={`/chapter/${chapter.id}/${b.blockIndex}`}
                           className="line-clamp-3 whitespace-pre-line rounded-lg bg-secondary/45 px-3 py-2 font-devanagari text-sm leading-relaxed text-foreground/90"
                         >
                           {preview}
@@ -395,26 +498,28 @@ export default function BookmarksPage() {
             </section>
           )}
 
-          {(filter === 'all' || filter === 'notes') && notes.length > 0 && (
+          {(filter === 'all' || filter === 'notes') && filteredNotes.length > 0 && (
             <section>
               <h2 className="mb-4 flex items-center gap-2 font-display text-2xl text-primary">
                 <StickyNote size={18} className="text-accent" />
                 Study Notes
               </h2>
               <div className="grid gap-3 md:grid-cols-2">
-                {notes.map((n) => {
+                {filteredNotes.map((n) => {
                   const chapter = chapterMap.get(n.chapterId);
                   if (!chapter) return null;
                   const source = sourceMap.get(chapter.sourceId);
                   const preview = blockPreviews[n.chapterId]?.[n.blockIndex];
+                  const itemKey = `note-${n.chapterId}-${n.blockIndex}`;
+                  const isEditing = editingNoteKey === itemKey;
 
                   return (
                     <div
-                      key={`note-${n.chapterId}-${n.blockIndex}`}
+                      key={itemKey}
                       className="group flex flex-col justify-between gap-3 rounded-xl border border-border bg-card p-4 transition-all hover:border-accent/70 hover:shadow-sm"
                     >
                       <div className="flex items-start justify-between gap-3">
-                        <Link href={`/chapter/${chapter.id}`} className="min-w-0 flex-1">
+                        <Link href={`/chapter/${chapter.id}/${n.blockIndex}`} className="min-w-0 flex-1">
                           <p className="font-mono-custom text-[10px] uppercase tracking-[0.14em] text-accent">
                             {source?.name} · Section {n.blockIndex + 1}
                           </p>
@@ -422,27 +527,76 @@ export default function BookmarksPage() {
                             {chapter.sanskritTitle ?? chapter.title}
                           </p>
                         </Link>
-                        <button
-                          type="button"
-                          onClick={() => deleteNote(n.chapterId, n.blockIndex)}
-                          className="rounded-md p-1.5 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
-                          aria-label="Delete note"
-                          title="Delete note"
-                        >
-                          <Trash2 size={14} />
-                        </button>
+                        <div className="flex shrink-0 items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (isEditing) {
+                                setEditingNoteKey(null);
+                              } else {
+                                setEditingNoteKey(itemKey);
+                                setNoteDraft(n.text);
+                              }
+                            }}
+                            className="rounded-md p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+                            aria-label="Edit note"
+                            title="Edit note"
+                          >
+                            <Pencil size={14} />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => deleteNote(n.chapterId, n.blockIndex)}
+                            className="rounded-md p-1.5 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                            aria-label="Delete note"
+                            title="Delete note"
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        </div>
                       </div>
                       {preview && (
                         <Link
-                          href={`/chapter/${chapter.id}`}
+                          href={`/chapter/${chapter.id}/${n.blockIndex}`}
                           className="line-clamp-2 whitespace-pre-line rounded-lg bg-secondary/45 px-3 py-2 font-devanagari text-xs leading-relaxed text-muted-foreground"
                         >
                           {preview}
                         </Link>
                       )}
-                      <p className="whitespace-pre-wrap rounded-lg border border-border/70 bg-background/80 px-3 py-2 text-sm leading-relaxed text-foreground">
-                        {n.text}
-                      </p>
+                      {isEditing ? (
+                        <div className="space-y-2">
+                          <textarea
+                            value={noteDraft}
+                            onChange={(e) => setNoteDraft(e.target.value)}
+                            rows={3}
+                            className="w-full resize-y rounded-md border border-border bg-background p-2 text-xs text-foreground outline-none focus:border-accent"
+                          />
+                          <div className="flex justify-end gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setEditingNoteKey(null)}
+                              className="rounded-md px-2.5 py-1 text-xs text-muted-foreground hover:bg-muted"
+                            >
+                              Cancel
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                upsertNote(n.chapterId, n.blockIndex, noteDraft);
+                                setEditingNoteKey(null);
+                                toast({ title: noteDraft.trim() ? 'Note updated' : 'Note removed' });
+                              }}
+                              className="rounded-md bg-primary px-3 py-1 text-xs font-medium text-primary-foreground hover:opacity-90"
+                            >
+                              Save
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <p className="whitespace-pre-wrap rounded-lg border border-border/70 bg-background/80 px-3 py-2 text-sm leading-relaxed text-foreground">
+                          {n.text}
+                        </p>
+                      )}
                     </div>
                   );
                 })}

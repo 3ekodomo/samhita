@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ChangeEvent, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ChangeEvent, type ReactNode } from 'react';
 import {
   Activity,
   BookOpen,
@@ -10,9 +10,11 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   RotateCcw,
+  Search,
   Settings2,
   Sun,
   Upload,
+  X,
 } from 'lucide-react';
 import { Link, useLocation } from 'wouter';
 import { staticLibrary } from '@/lib/static-library';
@@ -20,6 +22,7 @@ import { useReaderSettings } from '@/hooks/use-reader-settings';
 import { Slider } from '@/components/ui/slider';
 import { Switch } from '@/components/ui/switch';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
 import { useToast } from '@/hooks/use-toast';
@@ -33,12 +36,14 @@ type ThemeMode = 'light' | 'dark' | 'amoled';
 const THEME_ORDER: ThemeMode[] = ['light', 'dark', 'amoled'];
 
 export function ReaderShell({ children }: ReaderShellProps) {
-  const [location] = useLocation();
+  const [location, navigate] = useLocation();
   const [theme, setTheme] = useState<ThemeMode>(() => {
     const stored = localStorage.getItem('ayurveda-theme');
     return stored === 'dark' || stored === 'amoled' ? stored : 'light';
   });
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [quickJumpOpen, setQuickJumpOpen] = useState(false);
+  const [quickQuery, setQuickQuery] = useState('');
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
   const {
     settings,
@@ -46,6 +51,7 @@ export function ReaderShell({ children }: ReaderShellProps) {
     highlights,
     chapterBookmarks,
     notes,
+    readChapters,
     lastRead,
     updateSettings,
     resetSettings,
@@ -54,6 +60,7 @@ export function ReaderShell({ children }: ReaderShellProps) {
   } = useReaderSettings();
   const [importText, setImportText] = useState('');
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const quickInputRef = useRef<HTMLInputElement>(null);
   const { toast } = useToast();
 
   useEffect(() => {
@@ -81,6 +88,56 @@ export function ReaderShell({ children }: ReaderShellProps) {
   const lastReadChapter = lastRead
     ? staticLibrary.chapters.find((c) => c.id === lastRead.chapterId)
     : undefined;
+
+  const sourceMap = useMemo(() => new Map(staticLibrary.sources.map((s) => [s.id, s])), []);
+  const sectionMap = useMemo(() => new Map(staticLibrary.sections.map((s) => [s.id, s])), []);
+
+  const quickResults = useMemo(() => {
+    const q = quickQuery.trim().toLowerCase();
+    if (!q) {
+      return staticLibrary.chapters.slice(0, 24);
+    }
+    return staticLibrary.chapters
+      .filter((ch) => {
+        const src = sourceMap.get(ch.sourceId);
+        const sec = sectionMap.get(ch.sectionId);
+        return (
+          ch.title.toLowerCase().includes(q) ||
+          (ch.sanskritTitle?.toLowerCase().includes(q) ?? false) ||
+          (src?.name.toLowerCase().includes(q) ?? false) ||
+          (src?.shortName.toLowerCase().includes(q) ?? false) ||
+          (sec?.name.toLowerCase().includes(q) ?? false)
+        );
+      })
+      .slice(0, 40);
+  }, [quickQuery, sourceMap, sectionMap]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setQuickJumpOpen((open) => !open);
+        return;
+      }
+      if (e.key === '/' && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        const target = e.target as HTMLElement | null;
+        const tag = target?.tagName;
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) return;
+        e.preventDefault();
+        setQuickJumpOpen(true);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  useEffect(() => {
+    if (quickJumpOpen) {
+      window.setTimeout(() => quickInputRef.current?.focus(), 40);
+    } else {
+      setQuickQuery('');
+    }
+  }, [quickJumpOpen]);
 
   const handleExport = () => {
     const dataStr = exportData();
@@ -216,6 +273,11 @@ export function ReaderShell({ children }: ReaderShellProps) {
                 ? `${staticLibrary.availableSources} Samhitas · ${staticLibrary.totalChapters} chapters`
                 : 'The local index is unavailable.'}
             </p>
+            {archiveReady && readChapters.length > 0 && (
+              <p className="mt-1.5 font-mono-custom text-[10px] uppercase tracking-[0.14em] text-sidebar-primary">
+                {readChapters.length} / {staticLibrary.totalChapters} read
+              </p>
+            )}
           </div>
           <p className="font-display text-[15px] italic leading-snug text-sidebar-foreground/65">“Knowledge is the healing.”</p>
           <p className="mt-2 font-mono-custom text-[10px] uppercase tracking-[0.18em] text-sidebar-foreground/35">A personal index for study</p>
@@ -246,7 +308,21 @@ export function ReaderShell({ children }: ReaderShellProps) {
           <div className="hidden font-mono-custom text-[11px] uppercase tracking-[0.23em] text-muted-foreground md:block">
             Classical texts · careful reading
           </div>
-          <div className="ml-auto flex items-center gap-3">
+          <div className="ml-auto flex items-center gap-2.5 sm:gap-3">
+            <button
+              type="button"
+              onClick={() => setQuickJumpOpen(true)}
+              className="inline-flex h-9 items-center gap-2 rounded-full border border-border px-3 text-xs text-muted-foreground transition-colors hover:border-accent hover:text-foreground"
+              aria-label="Quick jump to chapter"
+              title="Quick jump to any chapter (Ctrl+K or /)"
+              data-testid="button-quick-jump"
+            >
+              <Search size={14} />
+              <span className="hidden sm:inline">Jump to chapter…</span>
+              <kbd className="hidden rounded border border-border bg-muted px-1.5 py-0.5 font-mono-custom text-[10px] text-muted-foreground lg:inline">
+                ⌘K
+              </kbd>
+            </button>
             <Popover>
               <PopoverTrigger asChild>
                 <button
@@ -298,6 +374,69 @@ export function ReaderShell({ children }: ReaderShellProps) {
                     />
                   </div>
                   <div>
+                    <h4 className="mb-2 text-sm font-medium">Devanagari Script Style</h4>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {(
+                        [
+                          { id: 'serif', label: 'Serif' },
+                          { id: 'sans', label: 'Sans' },
+                        ] as const
+                      ).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => updateSettings({ fontStyle: opt.id })}
+                          className={`rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                            settings.fontStyle === opt.id
+                              ? 'border-accent bg-accent text-accent-foreground'
+                              : 'border-border bg-background text-muted-foreground hover:text-foreground'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div>
+                    <h4 className="mb-2 text-sm font-medium">Reading Column Width</h4>
+                    <div className="grid grid-cols-3 gap-1.5">
+                      {(
+                        [
+                          { id: 'narrow', label: 'Narrow' },
+                          { id: 'comfortable', label: 'Medium' },
+                          { id: 'wide', label: 'Wide' },
+                        ] as const
+                      ).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => updateSettings({ readingWidth: opt.id })}
+                          className={`rounded-md border px-2 py-1.5 text-xs font-medium transition-colors ${
+                            settings.readingWidth === opt.id
+                              ? 'border-accent bg-accent text-accent-foreground'
+                              : 'border-border bg-background text-muted-foreground hover:text-foreground'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <h4 className="text-sm font-medium">Show Verse Numbers</h4>
+                    <Switch
+                      checked={settings.showVerseNumbers}
+                      onCheckedChange={(checked) => updateSettings({ showVerseNumbers: checked })}
+                    />
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <h4 className="text-sm font-medium">Hide Shloka Controls</h4>
+                    <Switch
+                      checked={settings.hideShlokaControls}
+                      onCheckedChange={(checked) => updateSettings({ hideShlokaControls: checked })}
+                    />
+                  </div>
+                  <div className="border-t border-border pt-3">
                     <div className="mb-2 flex items-center justify-between">
                       <h4 className="text-sm font-medium">Recitation Speed (TTS)</h4>
                       <span className="font-mono-custom text-xs text-muted-foreground">{settings.ttsRate.toFixed(2)}×</span>
@@ -334,13 +473,6 @@ export function ReaderShell({ children }: ReaderShellProps) {
                     <Switch
                       checked={settings.ttsAutoScroll}
                       onCheckedChange={(checked) => updateSettings({ ttsAutoScroll: checked })}
-                    />
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <h4 className="text-sm font-medium">Hide Shloka Controls</h4>
-                    <Switch
-                      checked={settings.hideShlokaControls}
-                      onCheckedChange={(checked) => updateSettings({ hideShlokaControls: checked })}
                     />
                   </div>
                   <div className="border-t border-border pt-3">
@@ -398,6 +530,80 @@ export function ReaderShell({ children }: ReaderShellProps) {
         </header>
         <main>{children}</main>
       </div>
+
+      <Dialog open={quickJumpOpen} onOpenChange={setQuickJumpOpen}>
+        <DialogContent className="max-w-lg gap-0 overflow-hidden p-0">
+          <DialogHeader className="sr-only">
+            <DialogTitle>Quick jump to chapter</DialogTitle>
+          </DialogHeader>
+          <div className="flex items-center border-b border-border px-3.5">
+            <Search size={16} className="mr-2.5 shrink-0 text-muted-foreground" />
+            <input
+              ref={quickInputRef}
+              type="text"
+              value={quickQuery}
+              onChange={(e) => setQuickQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && quickResults.length > 0) {
+                  e.preventDefault();
+                  setQuickJumpOpen(false);
+                  navigate(`/chapter/${quickResults[0].id}`);
+                }
+              }}
+              placeholder="Search chapter, Samhita, or Sthana (e.g. ज्वर, Charaka)…"
+              className="h-12 w-full bg-transparent text-sm outline-none placeholder:text-muted-foreground/70"
+              data-testid="input-quick-jump"
+            />
+            {quickQuery && (
+              <button
+                type="button"
+                onClick={() => setQuickQuery('')}
+                className="rounded p-1 text-muted-foreground hover:text-foreground"
+                aria-label="Clear quick jump search"
+              >
+                <X size={14} />
+              </button>
+            )}
+          </div>
+          <div className="max-h-[60dvh] overflow-y-auto p-2">
+            {quickResults.length === 0 ? (
+              <p className="py-10 text-center text-sm text-muted-foreground">No matching chapters found.</p>
+            ) : (
+              <div className="space-y-1">
+                {quickResults.map((ch) => {
+                  const src = sourceMap.get(ch.sourceId);
+                  const sec = sectionMap.get(ch.sectionId);
+                  return (
+                    <button
+                      key={ch.id}
+                      type="button"
+                      onClick={() => {
+                        setQuickJumpOpen(false);
+                        navigate(`/chapter/${ch.id}`);
+                      }}
+                      className="flex w-full items-center justify-between gap-3 rounded-lg px-3 py-2.5 text-left transition-colors hover:bg-muted"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate font-devanagari text-sm font-medium text-primary">
+                          {ch.sanskritTitle ?? ch.title}
+                        </p>
+                        <p className="truncate text-xs text-muted-foreground">
+                          {src?.name}
+                          {sec && sec.name !== 'Chapters' ? ` · ${sec.name}` : ''}
+                          {ch.sanskritTitle ? ` · ${ch.title}` : ''}
+                        </p>
+                      </div>
+                      <span className="shrink-0 rounded bg-secondary px-2 py-0.5 font-mono-custom text-[10px] text-primary">
+                        Ch. {ch.chapterNumber}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

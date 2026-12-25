@@ -191,6 +191,7 @@
   input[type='search']::-webkit-search-cancel-button { @apply hidden; }
   .font-display { font-family: var(--app-font-serif); }
   .font-devanagari { font-family: var(--app-font-devanagari); }
+  .font-devanagari-sans { font-family: 'Noto Sans Devanagari', 'DM Sans', sans-serif; }
   .font-mono-custom { font-family: var(--app-font-mono); }
   .paper-grain {
     position: relative;
