@@ -1114,6 +1114,15 @@ export default function ChapterPage() {
       .filter((item) => item.kind === 'heading');
   }, [content?.content]);
 
+  const chapterStats = useMemo(() => {
+    if (!content?.content) return { verses: 0, minutes: 0 };
+    const blocks = content.content.split(/\n{2,}/).map((b) => b.trim()).filter(Boolean);
+    const verses = blocks.filter((b) => classifyBlock(b) === 'verse').length;
+    const words = content.content.trim().split(/\s+/).length;
+    const minutes = Math.max(1, Math.round(words / 110));
+    return { verses, minutes };
+  }, [content?.content]);
+
   // Keyboard arrow navigation between chapters
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -1174,14 +1183,17 @@ export default function ChapterPage() {
   return (
     <>
       {/* Thin Top Reading Progress Bar */}
-      <div className="fixed left-0 right-0 top-[68px] z-20 h-[2px] bg-transparent md:left-[278px]" aria-hidden="true">
+      <div
+        className="fixed left-0 right-0 top-[60px] z-20 h-[2px] bg-transparent transition-[left] duration-300 md:left-[var(--reader-sidebar-offset,0px)]"
+        aria-hidden="true"
+      >
         <div
           className="h-full bg-accent transition-[width] duration-150"
           style={{ width: `${scrollProgress}%` }}
         />
       </div>
 
-      <article className={`mx-auto px-5 pb-28 pt-8 md:px-10 md:pt-12 ${settings.readingWidth === 'wide' ? 'max-w-[1320px]' : 'max-w-[1140px]'}`}>
+      <article className={`mx-auto px-5 pb-28 pt-6 md:px-10 md:pt-9 ${settings.readingWidth === 'wide' ? 'max-w-[1320px]' : 'max-w-[1140px]'}`}>
         <div className="flex flex-wrap items-center justify-between gap-3">
           <Link
             href="/"
@@ -1235,7 +1247,7 @@ export default function ChapterPage() {
           </div>
         </div>
 
-        <header className="mt-10 max-w-4xl border-b border-border pb-8 md:mt-14 md:pb-10">
+        <header className="mt-8 max-w-4xl border-b border-border/70 pb-7 md:mt-10 md:pb-8">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
             <span className="font-devanagari text-sm font-medium text-accent" data-testid="text-chapter-source">
               {source?.shortName ?? content.sourceTitle}
@@ -1246,13 +1258,13 @@ export default function ChapterPage() {
                 <span className="font-devanagari text-sm text-muted-foreground">{section.name}</span>
               </>
             )}
-            <span className="ml-auto rounded bg-secondary px-2.5 py-1 font-mono-custom text-[11px] uppercase tracking-[0.16em] text-primary">
+            <span className="ml-auto rounded-full bg-secondary px-3 py-1 font-mono-custom text-[11px] uppercase tracking-[0.16em] text-primary">
               Chapter {chapter.chapterNumber}
             </span>
           </div>
 
           <h1
-            className="mt-4 max-w-4xl font-devanagari text-3xl font-semibold leading-snug tracking-tight text-primary md:text-5xl"
+            className="mt-3.5 max-w-4xl font-devanagari text-3xl font-semibold leading-snug tracking-tight text-primary md:text-5xl"
             data-testid="text-chapter-title"
           >
             {chapter.sanskritTitle ?? chapter.title}
@@ -1261,11 +1273,19 @@ export default function ChapterPage() {
             <p className="mt-2 font-display text-xl italic text-muted-foreground md:text-2xl">{chapter.title}</p>
           )}
 
-          <div className="mt-6 flex flex-wrap items-center gap-4">
+          <div className="mt-5 flex flex-wrap items-center gap-x-4 gap-y-2">
             <span className="font-mono-custom text-[11px] uppercase tracking-[0.16em] text-muted-foreground" data-testid="text-chapter-language">
               {chapter.language}
             </span>
-            <span className="h-4 w-px bg-border" />
+            {chapterStats.verses > 0 && (
+              <>
+                <span className="h-3.5 w-px bg-border" />
+                <span className="font-mono-custom text-[11px] uppercase tracking-[0.14em] text-muted-foreground">
+                  {chapterStats.verses} {chapterStats.verses === 1 ? 'passage' : 'passages'} · ~{chapterStats.minutes} min read
+                </span>
+              </>
+            )}
+            <span className="h-3.5 w-px bg-border" />
             <a
               href={chapter.url}
               target="_blank"

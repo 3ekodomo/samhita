@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'wouter';
-import { ArrowRight, Bookmark, BookOpen, Check, Copy, Highlighter, Pencil, Search, Square, StickyNote, Trash2, Volume2, X } from 'lucide-react';
+import { ArrowRight, Bookmark, BookOpen, Check, Copy, Download, Highlighter, Pencil, Search, Square, StickyNote, Trash2, Volume2, X } from 'lucide-react';
 import { useReaderSettings } from '@/hooks/use-reader-settings';
 import { getStaticChapterContent, staticLibrary } from '@/lib/static-library';
 import { useToast } from '@/hooks/use-toast';
@@ -182,6 +182,60 @@ export default function BookmarksPage() {
     }
   };
 
+  const handleExportMarkdown = () => {
+    const lines: string[] = ['# Ayurveda Reader — Study Notes & Saved Passages', ''];
+    if (chapterBookmarks.length > 0) {
+      lines.push('## Bookmarked Chapters', '');
+      chapterBookmarks.forEach((id) => {
+        const chap = chapterMap.get(id);
+        const src = chap ? sourceMap.get(chap.sourceId) : undefined;
+        lines.push(`- **${src?.name ?? ''}** — ${chap?.sanskritTitle ?? chap?.title ?? id}`);
+      });
+      lines.push('');
+    }
+    if (highlights.length > 0) {
+      lines.push('## Highlighted Lines', '');
+      highlights.forEach((h) => {
+        const chap = chapterMap.get(h.chapterId);
+        const src = chap ? sourceMap.get(chap.sourceId) : undefined;
+        const text = blockPreviews[h.chapterId]?.[h.blockIndex] ?? '';
+        lines.push(`### ${src?.name ?? ''} · ${chap?.sanskritTitle ?? chap?.title ?? h.chapterId} (Section ${h.blockIndex + 1})`);
+        if (text) lines.push('', text);
+        lines.push('');
+      });
+    }
+    if (bookmarks.length > 0) {
+      lines.push('## Bookmarked Shlokas', '');
+      bookmarks.forEach((b) => {
+        const chap = chapterMap.get(b.chapterId);
+        const src = chap ? sourceMap.get(chap.sourceId) : undefined;
+        const text = blockPreviews[b.chapterId]?.[b.blockIndex] ?? '';
+        lines.push(`### ${src?.name ?? ''} · ${chap?.sanskritTitle ?? chap?.title ?? b.chapterId} (Section ${b.blockIndex + 1})`);
+        if (text) lines.push('', text);
+        lines.push('');
+      });
+    }
+    if (notes.length > 0) {
+      lines.push('## Study Notes', '');
+      notes.forEach((n) => {
+        const chap = chapterMap.get(n.chapterId);
+        const src = chap ? sourceMap.get(chap.sourceId) : undefined;
+        const text = blockPreviews[n.chapterId]?.[n.blockIndex] ?? '';
+        lines.push(`### ${src?.name ?? ''} · ${chap?.sanskritTitle ?? chap?.title ?? n.chapterId} (Section ${n.blockIndex + 1})`);
+        if (text) lines.push('', `> ${text.replace(/\n/g, '\n> ')}`);
+        lines.push('', n.text, '');
+      });
+    }
+    const blob = new Blob([lines.join('\n')], { type: 'text/markdown;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'ayurveda-study-notes.md';
+    a.click();
+    URL.revokeObjectURL(url);
+    toast({ title: 'Study notes exported', description: 'Saved as ayurveda-study-notes.md' });
+  };
+
   return (
     <div className="mx-auto max-w-[1140px] px-5 pb-24 pt-8 md:px-10 md:pt-12">
       <header className="mb-8 flex flex-col gap-6 border-b border-border pb-7">
@@ -199,27 +253,38 @@ export default function BookmarksPage() {
           </div>
 
           {hasItems && (
-            <label className="relative w-full lg:w-64">
-              <span className="sr-only">Search saved items</span>
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" size={14} />
-              <input
-                type="search"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search saved items…"
-                className="h-9 w-full rounded-lg border border-border bg-card pl-8 pr-8 text-xs outline-none transition-colors placeholder:text-muted-foreground/70 focus:border-accent"
-              />
-              {searchQuery && (
-                <button
-                  type="button"
-                  onClick={() => setSearchQuery('')}
-                  className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-muted-foreground hover:text-foreground"
-                  aria-label="Clear search"
-                >
-                  <X size={13} />
-                </button>
-              )}
-            </label>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={handleExportMarkdown}
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-border bg-card px-3 text-xs font-medium text-muted-foreground transition-colors hover:border-accent hover:text-primary"
+                title="Export all saved passages and notes as Markdown"
+                data-testid="button-export-markdown"
+              >
+                <Download size={13} /> Export (.md)
+              </button>
+              <label className="relative flex-1 sm:w-60 sm:flex-initial">
+                <span className="sr-only">Search saved items</span>
+                <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" size={14} />
+                <input
+                  type="search"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Search saved items…"
+                  className="h-9 w-full rounded-lg border border-border bg-card pl-8 pr-8 text-xs outline-none transition-colors placeholder:text-muted-foreground/70 focus:border-accent"
+                />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery('')}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-muted-foreground hover:text-foreground"
+                    aria-label="Clear search"
+                  >
+                    <X size={13} />
+                  </button>
+                )}
+              </label>
+            </div>
           )}
         </div>
 

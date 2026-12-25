@@ -12,6 +12,7 @@ import {
   RotateCcw,
   Search,
   Settings2,
+  Shuffle,
   Sun,
   Upload,
   X,
@@ -42,6 +43,9 @@ export function ReaderShell({ children }: ReaderShellProps) {
     return stored === 'dark' || stored === 'amoled' ? stored : 'light';
   });
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [desktopSidebarOpen, setDesktopSidebarOpen] = useState<boolean>(() => {
+    return localStorage.getItem('ayurveda-sidebar-open') !== 'false';
+  });
   const [quickJumpOpen, setQuickJumpOpen] = useState(false);
   const [quickQuery, setQuickQuery] = useState('');
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
@@ -182,6 +186,17 @@ export function ReaderShell({ children }: ReaderShellProps) {
     localStorage.setItem('ayurveda-theme', theme);
   }, [theme]);
 
+  useEffect(() => {
+    localStorage.setItem('ayurveda-sidebar-open', String(desktopSidebarOpen));
+  }, [desktopSidebarOpen]);
+
+  const openRandomChapter = () => {
+    if (staticLibrary.chapters.length === 0) return;
+    const random = staticLibrary.chapters[Math.floor(Math.random() * staticLibrary.chapters.length)];
+    setSidebarOpen(false);
+    navigate(`/chapter/${random.id}`);
+  };
+
   const isChapter = location.startsWith('/chapter/');
   const isBookmarks = location === '/bookmarks';
   const themeLabel = theme === 'light' ? 'Day reading' : theme === 'dark' ? 'Night reading' : 'AMOLED black';
@@ -190,25 +205,30 @@ export function ReaderShell({ children }: ReaderShellProps) {
   const archiveReady = staticLibrary.sources.length > 0 && staticLibrary.chapters.length > 0;
 
   return (
-    <div className="paper-grain min-h-[100dvh] bg-background text-foreground">
+    <div
+      className="paper-grain min-h-[100dvh] bg-background text-foreground"
+      style={{ '--reader-sidebar-offset': desktopSidebarOpen ? '252px' : '0px' } as React.CSSProperties}
+    >
       <aside
-        className={`fixed inset-y-0 left-0 z-40 flex w-[278px] flex-col bg-sidebar text-sidebar-foreground shadow-xl transition-transform duration-300 md:translate-x-0 ${sidebarOpen ? 'translate-x-0' : '-translate-x-full'}`}
+        className={`fixed inset-y-0 left-0 z-40 flex w-[252px] flex-col border-r border-sidebar-border bg-sidebar/95 text-sidebar-foreground backdrop-blur-md transition-transform duration-300 ${
+          sidebarOpen ? 'translate-x-0 shadow-lg' : '-translate-x-full'
+        } ${desktopSidebarOpen ? 'md:translate-x-0 md:shadow-none' : 'md:-translate-x-full'}`}
         aria-label="Reader navigation"
       >
-        <div className="flex items-center justify-between px-7 pb-7 pt-8">
+        <div className="flex items-center justify-between px-6 pb-5 pt-6">
           <Link href="/" className="group flex items-center gap-3" data-testid="link-brand">
-            <span className="grid h-10 w-10 place-items-center rounded-full border border-sidebar-primary/50 text-sidebar-primary transition-transform duration-300 group-hover:rotate-6">
-              <BookOpen size={19} strokeWidth={1.6} />
+            <span className="grid h-9 w-9 place-items-center rounded-full border border-sidebar-primary/40 bg-sidebar-primary/10 text-sidebar-primary transition-transform duration-300 group-hover:rotate-6">
+              <BookOpen size={17} strokeWidth={1.7} />
             </span>
             <span>
-              <span className="block font-display text-[25px] leading-none tracking-tight text-sidebar-foreground">Ayurveda</span>
-              <span className="mt-1 block font-mono-custom text-[10px] uppercase tracking-[0.26em] text-sidebar-primary">Reader</span>
+              <span className="block font-display text-[23px] leading-none tracking-tight text-sidebar-foreground">Ayurveda</span>
+              <span className="mt-1 block font-mono-custom text-[9px] uppercase tracking-[0.26em] text-sidebar-primary">Reader</span>
             </span>
           </Link>
           <button
             type="button"
             onClick={() => setSidebarOpen(false)}
-            className="rounded-md p-2 text-sidebar-foreground/50 transition-colors hover:bg-sidebar-accent hover:text-sidebar-foreground md:hidden"
+            className="rounded-md p-2 text-sidebar-foreground/60 transition-colors hover:bg-sidebar-accent hover:text-sidebar-foreground md:hidden"
             aria-label="Close navigation"
             data-testid="button-close-navigation"
           >
@@ -216,36 +236,46 @@ export function ReaderShell({ children }: ReaderShellProps) {
           </button>
         </div>
 
-        <div className="mx-7 border-t border-sidebar-border" />
-        <nav className="mt-8 px-4" aria-label="Primary">
-          <p className="px-3 pb-3 font-mono-custom text-[10px] uppercase tracking-[0.25em] text-sidebar-foreground/45">Your reading room</p>
+        <div className="mx-6 border-t border-sidebar-border" />
+        <nav className="mt-6 px-3.5" aria-label="Primary">
+          <p className="px-3 pb-2.5 font-mono-custom text-[10px] uppercase tracking-[0.24em] text-sidebar-foreground/50">Reading room</p>
           <Link
             href="/"
             onClick={() => setSidebarOpen(false)}
-            className={`group flex items-center gap-3 rounded-md px-3 py-3 text-sm transition-colors ${!isChapter && !isBookmarks ? 'bg-sidebar-accent text-sidebar-primary' : 'text-sidebar-foreground/70 hover:bg-sidebar-accent/70 hover:text-sidebar-foreground'}`}
+            className={`group flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors ${!isChapter && !isBookmarks ? 'bg-sidebar-accent text-sidebar-primary' : 'text-sidebar-foreground/75 hover:bg-sidebar-accent/70 hover:text-sidebar-foreground'}`}
             data-testid="link-library"
           >
-            <Library size={17} strokeWidth={1.7} />
+            <Library size={16} strokeWidth={1.8} />
             <span>Library</span>
             {!isChapter && !isBookmarks && <span className="ml-auto h-1.5 w-1.5 rounded-full bg-sidebar-primary" />}
           </Link>
           <Link
             href="/bookmarks"
             onClick={() => setSidebarOpen(false)}
-            className={`mt-2 group flex items-center gap-3 rounded-md px-3 py-3 text-sm transition-colors ${isBookmarks ? 'bg-sidebar-accent text-sidebar-primary' : 'text-sidebar-foreground/70 hover:bg-sidebar-accent/70 hover:text-sidebar-foreground'}`}
+            className={`mt-1 group flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors ${isBookmarks ? 'bg-sidebar-accent text-sidebar-primary' : 'text-sidebar-foreground/75 hover:bg-sidebar-accent/70 hover:text-sidebar-foreground'}`}
             data-testid="link-bookmarks"
           >
-            <Bookmark size={17} strokeWidth={1.7} />
+            <Bookmark size={16} strokeWidth={1.8} />
             <span>Saved & Notes</span>
             {savedCount > 0 && (
-              <span className="ml-auto rounded-full bg-sidebar-primary/15 px-2 py-0.5 font-mono-custom text-[10px] text-sidebar-primary">
+              <span className="ml-auto rounded-full bg-sidebar-primary/15 px-2 py-0.5 font-mono-custom text-[10px] font-medium text-sidebar-primary">
                 {savedCount}
               </span>
             )}
           </Link>
+          <button
+            type="button"
+            onClick={openRandomChapter}
+            className="mt-1 flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left text-sm font-medium text-sidebar-foreground/75 transition-colors hover:bg-sidebar-accent/70 hover:text-sidebar-foreground"
+            data-testid="button-random-chapter"
+            title="Open a random chapter for study"
+          >
+            <Shuffle size={16} strokeWidth={1.8} />
+            <span>Random Chapter</span>
+          </button>
           {isChapter && (
-            <div className="mt-2 flex items-center gap-3 rounded-md bg-sidebar-accent px-3 py-3 text-sm text-sidebar-primary" data-testid="status-current-reading">
-              <BookOpen size={17} strokeWidth={1.7} />
+            <div className="mt-1 flex items-center gap-3 rounded-lg bg-sidebar-accent px-3 py-2.5 text-sm font-medium text-sidebar-primary" data-testid="status-current-reading">
+              <BookOpen size={16} strokeWidth={1.8} />
               <span>Current reading</span>
               <span className="ml-auto h-1.5 w-1.5 rounded-full bg-sidebar-primary" />
             </div>
@@ -254,59 +284,71 @@ export function ReaderShell({ children }: ReaderShellProps) {
             <Link
               href={`/chapter/${lastReadChapter.id}`}
               onClick={() => setSidebarOpen(false)}
-              className="mt-2 flex flex-col gap-1 rounded-md border border-sidebar-border/80 bg-sidebar-accent/40 px-3 py-2.5 text-left transition-colors hover:bg-sidebar-accent"
+              className="mt-3 flex flex-col gap-1 rounded-lg border border-sidebar-border bg-card/80 px-3 py-2.5 text-left transition-colors hover:border-accent/60 hover:bg-card"
             >
               <span className="font-mono-custom text-[9px] uppercase tracking-[0.2em] text-sidebar-primary">Resume reading</span>
-              <span className="truncate font-devanagari text-xs text-sidebar-foreground/90">{lastReadChapter.title}</span>
+              <span className="truncate font-devanagari text-xs font-medium text-sidebar-foreground">{lastReadChapter.sanskritTitle ?? lastReadChapter.title}</span>
             </Link>
           )}
         </nav>
 
-        <div className="mt-auto px-7 pb-7">
-          <div className="mb-6 rounded-md border border-sidebar-border bg-sidebar-accent/45 p-4">
+        <div className="mt-auto px-6 pb-6">
+          <div className="mb-5 rounded-lg border border-sidebar-border bg-card/70 p-3.5">
             <div className="flex items-center gap-2">
               <Activity size={13} className={archiveReady ? 'text-sidebar-primary' : 'text-destructive'} />
-              <span className="font-mono-custom text-[10px] uppercase tracking-[0.2em] text-sidebar-foreground/50">Archive index</span>
+              <span className="font-mono-custom text-[10px] uppercase tracking-[0.2em] text-sidebar-foreground/55">Archive index</span>
             </div>
-            <p className="mt-2 text-xs leading-relaxed text-sidebar-foreground/75">
+            <p className="mt-1.5 text-xs leading-relaxed text-sidebar-foreground/80">
               {archiveReady
                 ? `${staticLibrary.availableSources} Samhitas · ${staticLibrary.totalChapters} chapters`
                 : 'The local index is unavailable.'}
             </p>
             {archiveReady && readChapters.length > 0 && (
-              <p className="mt-1.5 font-mono-custom text-[10px] uppercase tracking-[0.14em] text-sidebar-primary">
+              <p className="mt-1 font-mono-custom text-[10px] uppercase tracking-[0.14em] text-sidebar-primary">
                 {readChapters.length} / {staticLibrary.totalChapters} read
               </p>
             )}
           </div>
-          <p className="font-display text-[15px] italic leading-snug text-sidebar-foreground/65">“Knowledge is the healing.”</p>
-          <p className="mt-2 font-mono-custom text-[10px] uppercase tracking-[0.18em] text-sidebar-foreground/35">A personal index for study</p>
+          <p className="font-display text-[15px] italic leading-snug text-sidebar-foreground/70">“Knowledge is the healing.”</p>
+          <p className="mt-1.5 font-mono-custom text-[10px] uppercase tracking-[0.18em] text-sidebar-foreground/45">A personal index for study</p>
         </div>
       </aside>
 
       {sidebarOpen && (
         <button
           type="button"
-          className="fixed inset-0 z-30 bg-sidebar/45 backdrop-blur-sm md:hidden"
+          className="fixed inset-0 z-30 bg-foreground/20 backdrop-blur-xs md:hidden"
           onClick={() => setSidebarOpen(false)}
           aria-label="Close navigation overlay"
           data-testid="button-navigation-overlay"
         />
       )}
 
-      <div className="min-h-[100dvh] md:pl-[278px]">
-        <header className="sticky top-0 z-20 flex h-[68px] items-center justify-between border-b border-border/75 bg-background/90 px-5 backdrop-blur-md md:px-10">
-          <button
-            type="button"
-            onClick={() => setSidebarOpen(true)}
-            className="rounded-md p-2 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground md:hidden"
-            aria-label="Open navigation"
-            data-testid="button-open-navigation"
-          >
-            <PanelLeftOpen size={19} />
-          </button>
-          <div className="hidden font-mono-custom text-[11px] uppercase tracking-[0.23em] text-muted-foreground md:block">
-            Classical texts · careful reading
+      <div className={`min-h-[100dvh] transition-[padding] duration-300 ${desktopSidebarOpen ? 'md:pl-[252px]' : 'md:pl-0'}`}>
+        <header className="sticky top-0 z-20 flex h-[60px] items-center justify-between border-b border-border/60 bg-background/85 px-4 backdrop-blur-md md:px-8">
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => setSidebarOpen(true)}
+              className="rounded-md p-2 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground md:hidden"
+              aria-label="Open navigation"
+              data-testid="button-open-navigation"
+            >
+              <PanelLeftOpen size={19} />
+            </button>
+            <button
+              type="button"
+              onClick={() => setDesktopSidebarOpen((prev) => !prev)}
+              className="hidden rounded-md p-2 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground md:inline-flex"
+              aria-label={desktopSidebarOpen ? 'Collapse sidebar' : 'Expand sidebar'}
+              title={desktopSidebarOpen ? 'Collapse sidebar for wider reading' : 'Show sidebar'}
+              data-testid="button-toggle-desktop-sidebar"
+            >
+              {desktopSidebarOpen ? <PanelLeftClose size={18} /> : <PanelLeftOpen size={18} />}
+            </button>
+            <div className="hidden font-mono-custom text-[11px] uppercase tracking-[0.22em] text-muted-foreground md:block">
+              Classical texts · careful reading
+            </div>
           </div>
           <div className="ml-auto flex items-center gap-2.5 sm:gap-3">
             <button

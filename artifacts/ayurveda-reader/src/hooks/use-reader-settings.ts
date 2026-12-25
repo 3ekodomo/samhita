@@ -41,6 +41,7 @@ export type ReaderData = {
   chapterBookmarks: string[];
   notes: ShlokaNote[];
   readChapters: string[];
+  recentChapters: string[];
   lastRead?: LastRead;
 };
 
@@ -70,6 +71,7 @@ function readStoredData(): ReaderData {
         chapterBookmarks: Array.isArray(parsed.chapterBookmarks) ? parsed.chapterBookmarks : [],
         notes: Array.isArray(parsed.notes) ? parsed.notes : [],
         readChapters: Array.isArray(parsed.readChapters) ? parsed.readChapters : [],
+        recentChapters: Array.isArray(parsed.recentChapters) ? parsed.recentChapters : [],
         lastRead: parsed.lastRead?.chapterId ? parsed.lastRead : undefined,
       };
     }
@@ -83,6 +85,7 @@ function readStoredData(): ReaderData {
     chapterBookmarks: [],
     notes: [],
     readChapters: [],
+    recentChapters: [],
   };
 }
 
@@ -146,11 +149,13 @@ export function useReaderSettings() {
   const setLastRead = useCallback(
     (chapterId: string) => {
       commit((prev) => {
-        if (prev.lastRead?.chapterId === chapterId) {
+        if (prev.lastRead?.chapterId === chapterId && prev.recentChapters[0] === chapterId) {
           return prev;
         }
+        const nextRecent = [chapterId, ...prev.recentChapters.filter((id) => id !== chapterId)].slice(0, 6);
         return {
           ...prev,
+          recentChapters: nextRecent,
           lastRead: { chapterId, updatedAt: new Date().toISOString() },
         };
       });
@@ -292,6 +297,7 @@ export function useReaderSettings() {
             chapterBookmarks: Array.isArray(parsed.chapterBookmarks) ? parsed.chapterBookmarks : [],
             notes: Array.isArray(parsed.notes) ? parsed.notes : [],
             readChapters: Array.isArray(parsed.readChapters) ? parsed.readChapters : [],
+            recentChapters: Array.isArray(parsed.recentChapters) ? parsed.recentChapters : [],
             lastRead: parsed.lastRead?.chapterId ? parsed.lastRead : undefined,
           };
           setData(sanitized);
@@ -313,6 +319,7 @@ export function useReaderSettings() {
     chapterBookmarks: data.chapterBookmarks,
     notes: data.notes,
     readChapters: data.readChapters,
+    recentChapters: data.recentChapters,
     lastRead: data.lastRead,
     updateSettings,
     resetSettings,

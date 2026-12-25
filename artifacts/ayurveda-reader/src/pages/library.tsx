@@ -62,7 +62,7 @@ export default function LibraryPage() {
   const [sectionFilter, setSectionFilter] = useState(initial.sectionFilter);
   const [showAllResults, setShowAllResults] = useState(false);
   const browseSectionRef = useRef<HTMLElement>(null);
-  const { lastRead, isChapterBookmarked, isChapterRead, readChapters } = useReaderSettings();
+  const { lastRead, recentChapters, isChapterBookmarked, isChapterRead, readChapters } = useReaderSettings();
 
   const library = staticLibrary;
   const sources = library.sources;
@@ -71,6 +71,7 @@ export default function LibraryPage() {
 
   const sourceMap = useMemo(() => new Map(sources.map((s) => [s.id, s])), [sources]);
   const sectionMap = useMemo(() => new Map(sections.map((s) => [s.id, s])), [sections]);
+  const chapterMap = useMemo(() => new Map(chapters.map((c) => [c.id, c])), [chapters]);
 
   useEffect(() => {
     try {
@@ -121,9 +122,19 @@ export default function LibraryPage() {
     ? filteredChapters
     : filteredChapters.slice(0, INITIAL_VISIBLE_CHAPTERS);
 
-  const lastReadChapter = lastRead ? chapters.find((c) => c.id === lastRead.chapterId) : undefined;
+  const lastReadChapter = lastRead ? chapterMap.get(lastRead.chapterId) : undefined;
   const lastReadSource = lastReadChapter ? sourceMap.get(lastReadChapter.sourceId) : undefined;
   const lastReadSection = lastReadChapter ? sectionMap.get(lastReadChapter.sectionId) : undefined;
+
+  const recentList = useMemo(
+    () =>
+      recentChapters
+        .map((id) => chapterMap.get(id))
+        .filter((c): c is Chapter => Boolean(c))
+        .filter((c) => c.id !== lastReadChapter?.id)
+        .slice(0, 5),
+    [recentChapters, chapterMap, lastReadChapter?.id],
+  );
 
   const clearFilters = () => {
     setSearch('');
@@ -150,25 +161,25 @@ export default function LibraryPage() {
   };
 
   return (
-    <div className="mx-auto max-w-[1240px] px-5 pb-20 pt-8 md:px-10 md:pt-12">
-      <section className="relative overflow-hidden rounded-[18px] border border-border/80 bg-card px-6 py-8 shadow-sm md:px-10 md:py-11">
-        <div className="pointer-events-none absolute -right-10 -top-24 h-72 w-72 rounded-full border-[34px] border-accent/15" />
-        <div className="pointer-events-none absolute -right-2 -top-16 h-48 w-48 rounded-full border border-accent/25" />
-        <div className="relative flex flex-col gap-8 lg:flex-row lg:items-end lg:justify-between">
+    <div className="mx-auto max-w-[1220px] px-5 pb-20 pt-7 md:px-10 md:pt-10">
+      <section className="relative overflow-hidden rounded-2xl border border-border/60 bg-gradient-to-br from-card via-card to-secondary/35 px-6 py-8 md:px-10 md:py-10">
+        <div className="pointer-events-none absolute -right-12 -top-24 h-72 w-72 rounded-full border-[30px] border-accent/10" />
+        <div className="pointer-events-none absolute -right-2 -top-16 h-48 w-48 rounded-full border border-accent/15" />
+        <div className="relative flex flex-col gap-7 lg:flex-row lg:items-end lg:justify-between">
           <div className="max-w-2xl">
             <div className="fade-up flex items-center gap-3">
-              <span className="h-px w-8 bg-accent" />
+              <span className="h-px w-8 bg-accent/80" />
               <span className="font-mono-custom text-[11px] uppercase tracking-[0.24em] text-muted-foreground">
                 The reading room
               </span>
             </div>
-            <h1 className="fade-up fade-up-delay-1 mt-4 font-display text-4xl leading-[1.02] tracking-[-0.03em] text-primary md:text-5xl">
+            <h1 className="fade-up fade-up-delay-1 mt-3.5 font-display text-4xl leading-[1.04] tracking-[-0.03em] text-primary md:text-5xl">
               Classical Ayurvedic <em className="text-accent">Samhitas</em>, neatly arranged.
             </h1>
-            <p className="fade-up fade-up-delay-2 mt-4 max-w-xl text-[15px] leading-7 text-muted-foreground">
+            <p className="fade-up fade-up-delay-2 mt-3.5 max-w-xl text-[15px] leading-7 text-muted-foreground">
               Browse by Samhita and Sthana, or search across all {library.totalChapters} chapters by title or verse opening.
             </p>
-            <div className="fade-up fade-up-delay-3 mt-6 flex flex-wrap items-center gap-x-6 gap-y-2">
+            <div className="fade-up fade-up-delay-3 mt-5 flex flex-wrap items-center gap-x-6 gap-y-2">
               <div className="flex items-baseline gap-2">
                 <span className="font-display text-2xl text-primary">{library.availableSources}</span>
                 <span className="font-mono-custom text-[10px] uppercase tracking-[0.18em] text-muted-foreground">Samhitas</span>
@@ -189,7 +200,7 @@ export default function LibraryPage() {
           {lastReadChapter && (
             <Link
               href={`/chapter/${lastReadChapter.id}`}
-              className="group relative flex w-full max-w-sm flex-col gap-1.5 rounded-xl border border-border bg-background/80 p-4 transition-all hover:border-accent hover:shadow-sm lg:w-80"
+              className="group relative flex w-full max-w-sm flex-col gap-1.5 rounded-xl border border-border/70 bg-background/85 p-4 backdrop-blur-xs transition-all hover:border-accent/70 hover:bg-card hover:shadow-sm lg:w-80"
             >
               <span className="flex items-center justify-between font-mono-custom text-[10px] uppercase tracking-[0.2em] text-accent">
                 <span>Continue reading</span>
@@ -206,6 +217,23 @@ export default function LibraryPage() {
           )}
         </div>
       </section>
+
+      {recentList.length > 0 && (
+        <section className="mt-6 flex flex-wrap items-center gap-2" aria-label="Recently opened chapters">
+          <span className="mr-1 font-mono-custom text-[10px] uppercase tracking-[0.2em] text-muted-foreground">
+            Recent:
+          </span>
+          {recentList.map((ch) => (
+            <Link
+              key={ch.id}
+              href={`/chapter/${ch.id}`}
+              className="inline-flex max-w-[220px] items-center gap-1.5 truncate rounded-full border border-border/70 bg-card/80 px-3 py-1 font-devanagari text-xs text-foreground/85 transition-colors hover:border-accent/60 hover:text-primary"
+            >
+              <span className="truncate">{ch.sanskritTitle ?? ch.title}</span>
+            </Link>
+          ))}
+        </section>
+      )}
 
       <section className="mt-12" aria-labelledby="sources-heading">
         <div className="flex items-end justify-between gap-4">
